@@ -34,6 +34,10 @@ static const uint8_t END_OF_FRAME = 0xFF;
 static const uint16_t MIN_RESPONSE_SIZE = 20;   // Write acknowledge frame
 static const uint16_t MAX_RESPONSE_SIZE = 300;  // Cell info frame
 
+// Preamble(2) + device address(1) + function(1) + command(2) + length(2)
+static const uint8_t FRAME_HEADER_SIZE = 8;
+static const uint8_t FRAME_LENGTH_OFFSET = 6;
+
 static const uint8_t OPERATION_STATUS_SIZE = 13;
 static const char *const OPERATION_STATUS[OPERATION_STATUS_SIZE] = {
     "Unknown",                                   // 0x00
@@ -142,8 +146,14 @@ void HeltecBalancerBle::dump_config() {  // NOLINT(google-readability-function-s
   LOG_SENSOR("", "Temperature Sensor 1", this->temperature_sensor_1_sensor_);
   LOG_SENSOR("", "Temperature Sensor 2", this->temperature_sensor_2_sensor_);
   LOG_SENSOR("", "Total Runtime", this->total_runtime_sensor_);
+  LOG_SENSOR("", "Power On Count", this->power_on_count_sensor_);
   LOG_TEXT_SENSOR("", "Operation Status", this->operation_status_text_sensor_);
   LOG_TEXT_SENSOR("", "Total Runtime Formatted", this->total_runtime_formatted_text_sensor_);
+  LOG_TEXT_SENSOR("", "Device Model", this->device_model_text_sensor_);
+  LOG_TEXT_SENSOR("", "Hardware Version", this->hardware_version_text_sensor_);
+  LOG_TEXT_SENSOR("", "Software Version", this->software_version_text_sensor_);
+  LOG_TEXT_SENSOR("", "Protocol Version", this->protocol_version_text_sensor_);
+  LOG_TEXT_SENSOR("", "Manufacturing Date", this->manufacturing_date_text_sensor_);
   LOG_BINARY_SENSOR("", "Balancing", this->balancing_binary_sensor_);
 }
 
@@ -156,6 +166,18 @@ void HeltecBalancerBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt
     case ESP_GATTC_DISCONNECT_EVT: {
       this->node_state = espbt::ClientState::IDLE;
       this->status_notification_received_ = false;
+
+      if (this->char_handle_ != 0) {
+        auto status = esp_ble_gattc_unregister_for_notify(this->parent()->get_gattc_if(),
+                                                            this->parent()->get_remote_bda(), this->char_handle_);
+        if (status) {
+          ESP_LOGW(TAG, "esp_ble_gattc_unregister_for_notify failed, status=%d", status);
+        }
+      }
+      this->char_handle_ = 0;
+
+      this->frame_buffer_.clear();
+
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
@@ -235,35 +257,50 @@ void HeltecBalancerBle::update() {
 
 // TODO: There is no need to assemble frames if the MTU can be increased to > MAX_RESPONSE_SIZE
 void HeltecBalancerBle::assemble(const uint8_t *data, uint16_t length) {
-  if (this->frame_buffer_.size() > MAX_RESPONSE_SIZE) {
-    ESP_LOGW(TAG, "Frame dropped because of invalid length");
-    this->frame_buffer_.clear();
-  }
-
   // Flush buffer on every preamble
-  if (data[0] == SOF_RESPONSE_BYTE1 && data[1] == SOF_RESPONSE_BYTE2) {
+  if (length >= 2 && data[0] == SOF_RESPONSE_BYTE1 && data[1] == SOF_RESPONSE_BYTE2) {
     this->frame_buffer_.clear();
   }
 
   this->frame_buffer_.insert(this->frame_buffer_.end(), data, data + length);
 
-  if (this->frame_buffer_.size() >= MIN_RESPONSE_SIZE && this->frame_buffer_.back() == END_OF_FRAME) {
-    const uint8_t *raw = &this->frame_buffer_[0];
-    const uint16_t frame_size = this->frame_buffer_.size();
+  if (this->frame_buffer_.size() < FRAME_HEADER_SIZE)
+    return;
 
-    uint8_t computed_crc = crc(raw, frame_size - 2);
-    uint8_t remote_crc = raw[frame_size - 2];
-    if (computed_crc != remote_crc) {
-      ESP_LOGW(TAG, "CRC check failed! 0x%02X != 0x%02X", computed_crc, remote_crc);
-      this->frame_buffer_.clear();
-      return;
-    }
-
-    std::vector<uint8_t> data(this->frame_buffer_.begin(), this->frame_buffer_.end());
-
-    this->decode_(data);
+  // Rely on the frame's own length field to know when the frame is complete, instead of
+  // treating the buffer as done as soon as it happens to end on 0xFF (END_OF_FRAME) --
+  // 0xFF also occurs as an ordinary payload byte, and a fragment boundary landing there
+  // (e.g. under a small BLE MTU) used to truncate the frame early.
+  const uint16_t frame_size = (uint16_t(this->frame_buffer_[FRAME_LENGTH_OFFSET + 1]) << 8) |
+                               uint16_t(this->frame_buffer_[FRAME_LENGTH_OFFSET]);
+  if (frame_size < MIN_RESPONSE_SIZE || frame_size > MAX_RESPONSE_SIZE) {
+    ESP_LOGW(TAG, "Frame dropped because of invalid length");
     this->frame_buffer_.clear();
+    return;
   }
+
+  if (this->frame_buffer_.size() < frame_size)
+    return;  // Wait for the remaining fragments
+
+  const uint8_t *raw = &this->frame_buffer_[0];
+  if (raw[frame_size - 1] != END_OF_FRAME) {
+    ESP_LOGW(TAG, "Frame dropped because of missing end of frame marker");
+    this->frame_buffer_.clear();
+    return;
+  }
+
+  uint8_t computed_crc = crc(raw, frame_size - 2);
+  uint8_t remote_crc = raw[frame_size - 2];
+  if (computed_crc != remote_crc) {
+    ESP_LOGW(TAG, "CRC check failed! 0x%02X != 0x%02X", computed_crc, remote_crc);
+    this->frame_buffer_.clear();
+    return;
+  }
+
+  const std::vector<uint8_t> frame(this->frame_buffer_.begin(), this->frame_buffer_.begin() + frame_size);
+  this->frame_buffer_.erase(this->frame_buffer_.begin(), this->frame_buffer_.begin() + frame_size);
+
+  this->decode_(frame);
 }
 
 void HeltecBalancerBle::decode_(const std::vector<uint8_t> &data) {
@@ -390,34 +427,45 @@ void HeltecBalancerBle::decode_cell_info_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->total_voltage_sensor_, ieee_float_(heltec_get_32bit(201)));
 
   // 205   4   0xDE 0x40 0x51 0x40              Average cell voltage
-  this->publish_state_(this->average_cell_voltage_sensor_, ieee_float_(heltec_get_32bit(205)));
-
   // 209   4   0x00 0x17 0x08 0x3C              Delta Cell Voltage
-  this->publish_state_(this->delta_cell_voltage_sensor_, ieee_float_(heltec_get_32bit(209)));
-
   // 213   1   0x0A                             Max voltage cell
-  this->publish_state_(this->max_voltage_cell_sensor_, (float) data[213] + 1);
-
   // 214   1   0x00                             Min voltage cell
-  this->publish_state_(this->min_voltage_cell_sensor_, (float) data[214] + 1);
+  // Computed locally instead of trusting the device-reported fields above (upstream #582).
 
   uint8_t cells = 24;
+  uint8_t cells_enabled = 0;
   float min_cell_voltage = 100.0f;
   float max_cell_voltage = -100.0f;
+  float average_cell_voltage = 0.0f;
+  uint8_t min_voltage_cell = 0;
+  uint8_t max_voltage_cell = 0;
   for (uint8_t i = 0; i < cells; i++) {
     float cell_voltage = ieee_float_(heltec_get_32bit(i * 4 + 9));
     float cell_resistance = ieee_float_(heltec_get_32bit(i * 4 + 105));
+    if (cell_voltage > 0) {
+      average_cell_voltage += cell_voltage;
+      cells_enabled++;
+    }
     if (cell_voltage > 0 && cell_voltage < min_cell_voltage) {
       min_cell_voltage = cell_voltage;
+      min_voltage_cell = i + 1;
     }
     if (cell_voltage > max_cell_voltage) {
       max_cell_voltage = cell_voltage;
+      max_voltage_cell = i + 1;
     }
     this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
     this->publish_state_(this->cells_[i].cell_resistance_sensor_, cell_resistance);
   }
+  if (cells_enabled > 0) {
+    average_cell_voltage = average_cell_voltage / cells_enabled;
+  }
   this->publish_state_(this->min_cell_voltage_sensor_, min_cell_voltage);
   this->publish_state_(this->max_cell_voltage_sensor_, max_cell_voltage);
+  this->publish_state_(this->min_voltage_cell_sensor_, (float) min_voltage_cell);
+  this->publish_state_(this->max_voltage_cell_sensor_, (float) max_voltage_cell);
+  this->publish_state_(this->delta_cell_voltage_sensor_, max_cell_voltage - min_cell_voltage);
+  this->publish_state_(this->average_cell_voltage_sensor_, average_cell_voltage);
 
   // 215   1   0x0F                             Single number (not exposed at the android app)
   // ESP_LOGI(TAG, "  Cell count?: %d", data[215] + 1);
@@ -681,16 +729,26 @@ void HeltecBalancerBle::decode_device_info_(const std::vector<uint8_t> &data) {
   // 6     2   0x64 0x00              Length (100 bytes)
   // 8    16   0x47 0x57 0x2D 0x32 0x34 0x53 0x34 0x45 0x42 0x00 0x00 0x00 0x00 0x00 0x00 0x00    Model    GW-24S4EB
   ESP_LOGI(TAG, "  Model: %s", std::string(data.begin() + 8, data.begin() + 8 + 16).c_str());
+  this->publish_state_(this->device_model_text_sensor_, std::string(data.begin() + 8, data.begin() + 8 + 16).c_str());
   // 24    8   0x48 0x57 0x2D 0x32 0x2E 0x38 0x2E 0x30    Hardware version           HW-2.8.0
   ESP_LOGI(TAG, "  Hardware version: %s", std::string(data.begin() + 24, data.begin() + 24 + 8).c_str());
+  this->publish_state_(this->hardware_version_text_sensor_,
+                        std::string(data.begin() + 24, data.begin() + 24 + 8).c_str());
   // 32    8   0x5A 0x48 0x2D 0x31 0x2E 0x32 0x2E 0x33    Software version           ZH-1.2.3
   ESP_LOGI(TAG, "  Software version: %s", std::string(data.begin() + 32, data.begin() + 32 + 8).c_str());
+  this->publish_state_(this->software_version_text_sensor_,
+                        std::string(data.begin() + 32, data.begin() + 32 + 8).c_str());
   // 40    8   0x56 0x31 0x2E 0x30 0x2E 0x30 0x00 0x00    Protocol version           V1.0.0
   ESP_LOGI(TAG, "  Protocol version: %s", std::string(data.begin() + 40, data.begin() + 40 + 8).c_str());
+  this->publish_state_(this->protocol_version_text_sensor_,
+                        std::string(data.begin() + 40, data.begin() + 40 + 8).c_str());
   // 48    8   0x32 0x30 0x32 0x32 0x30 0x35 0x33 0x31    Production date            20220531
   ESP_LOGI(TAG, "  Manufacturing date: %s", std::string(data.begin() + 48, data.begin() + 48 + 8).c_str());
+  this->publish_state_(this->manufacturing_date_text_sensor_,
+                        std::string(data.begin() + 48, data.begin() + 48 + 8).c_str());
   // 56    4   0x05 0x00 0x00 0x00    Power on count                                 5
   ESP_LOGI(TAG, "  Power on count: %d", heltec_get_16bit(56));
+  this->publish_state_(this->power_on_count_sensor_, (float) heltec_get_16bit(56));
   // 60    4   0x01 0x91 0x0A 0x00    Total runtime                                  7D
   ESP_LOGI(TAG, "  Total runtime: %s (%ds)", format_total_runtime_(heltec_get_32bit(60)).c_str(), heltec_get_32bit(60));
   this->publish_state_(this->total_runtime_sensor_, (float) heltec_get_32bit(60));
@@ -803,6 +861,7 @@ void HeltecBalancerBle::publish_device_unavailable_() {
   this->publish_state_(temperature_sensor_1_sensor_, NAN);
   this->publish_state_(temperature_sensor_2_sensor_, NAN);
   this->publish_state_(total_runtime_sensor_, NAN);
+  this->publish_state_(power_on_count_sensor_, NAN);
   this->publish_state_(balancing_current_sensor_, NAN);
   this->publish_state_(errors_bitmask_sensor_, NAN);
   this->publish_state_(cell_detection_failed_bitmask_sensor_, NAN);
@@ -813,6 +872,7 @@ void HeltecBalancerBle::publish_device_unavailable_() {
 
   for (auto &cell : this->cells_) {
     this->publish_state_(cell.cell_voltage_sensor_, NAN);
+    this->publish_state_(cell.cell_resistance_sensor_, NAN);
   }
 }
 

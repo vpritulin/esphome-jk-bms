@@ -12,23 +12,6 @@ static const uint8_t MAX_NO_RESPONSE_COUNT = 5;
 static const uint8_t FUNCTION_READ_ALL = 0x06;
 static const uint8_t FUNCTION_WRITE_REGISTER = 0x02;
 
-static const uint8_t ERRORS_SIZE = 14;
-static const char *const ERRORS[ERRORS_SIZE] = {
-    "Low capacity",                              // Byte 0.0, warning
-    "Power tube overtemperature",                // Byte 0.1, alarm
-    "Charging overvoltage",                      // Byte 0.2, alarm
-    "Discharging undervoltage",                  // Byte 0.3, alarm
-    "Battery over temperature",                  // Byte 0.4, alarm
-    "Charging overcurrent",                      // Byte 0.5, alarm
-    "Discharging overcurrent",                   // Byte 0.6, alarm
-    "Cell pressure difference",                  // Byte 0.7, alarm
-    "Overtemperature alarm in the battery box",  // Byte 1.0, alarm
-    "Battery low temperature",                   // Byte 1.1, alarm
-    "Cell overvoltage",                          // Byte 1.2, alarm
-    "Cell undervoltage",                         // Byte 1.3, alarm
-    "309_A protection",                          // Byte 1.4, alarm
-    "309_A protection",                          // Byte 1.5, alarm
-};
 
 static const uint8_t OPERATION_MODES_SIZE = 4;
 static const char *const OPERATION_MODES[OPERATION_MODES_SIZE] = {
@@ -54,6 +37,10 @@ void JkBms::on_jk_modbus_data(const uint8_t &function, const std::vector<uint8_t
   }
 
   if (function == FUNCTION_WRITE_REGISTER) {
+    if (data.empty()) {
+      ESP_LOGW(TAG, "Write register response is empty");
+      return;
+    }
     ESP_LOGI(TAG, "Register 0x%02X updated", data[0]);
     return;
   }
@@ -68,7 +55,12 @@ void JkBms::on_status_data_(const std::vector<uint8_t> &data) {
     return (uint32_t(jk_get_16bit(i + 0)) << 16) | (uint32_t(jk_get_16bit(i + 2)) << 0);
   };
 
-  ESP_LOGI(TAG, "Status frame received");
+  ESP_LOGI(TAG, "Status frame (%zu bytes) received", data.size());
+
+  if (data.size() < 2) {
+    ESP_LOGW(TAG, "Status frame too short (%zu bytes)", data.size());
+    return;
+  }
 
   // Status request
   // -> 0x4E 0x57 0x00 0x13 0x00 0x00 0x00 0x00 0x06 0x03 0x00 0x00 0x00 0x00 0x00 0x00 0x68 0x00 0x00 0x01 0x29
@@ -97,6 +89,11 @@ void JkBms::on_status_data_(const std::vector<uint8_t> &data) {
   // 0x0E 0x0E 0xF2: Cell 14        3826 * 0.001 = 3.826V                        0.001 V
   uint8_t cells = data[1] / 3;
 
+  if (data.size() < (size_t) (data[1] + 223)) {
+    ESP_LOGW(TAG, "Status frame too short (%zu bytes) for %d cells", data.size(), cells);
+    return;
+  }
+
   float cell_voltage_min = 100.0f;
   float cell_voltage_max = -100.0f;
   float average_cell_voltage = 0.0f;
@@ -115,7 +112,8 @@ void JkBms::on_status_data_(const std::vector<uint8_t> &data) {
     }
     this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
   }
-  average_cell_voltage = average_cell_voltage / cells;
+  if (cells > 0)
+    average_cell_voltage = average_cell_voltage / cells;
 
   this->publish_state_(this->cell_voltage_min_sensor_, cell_voltage_min);
   this->publish_state_(this->cell_voltage_max_sensor_, cell_voltage_max);
@@ -191,7 +189,8 @@ void JkBms::on_status_data_(const std::vector<uint8_t> &data) {
   // 0x0003 = 00000000 00000011: Low capacity alarm AND power tube over-temperature alarm
   uint16_t raw_errors_bitmask = jk_get_16bit(offset + 6 + 3 * 8);
   this->publish_state_(this->errors_bitmask_sensor_, (float) raw_errors_bitmask);
-  this->publish_state_(this->errors_text_sensor_, this->error_bits_to_string_(raw_errors_bitmask));
+  this->publish_state_(this->errors_text_sensor_,
+                       this->error_bits_to_string_(raw_errors_bitmask, this->errors_table_, 16));
 
   // 0x8C 0x00 0x07: Battery status information                  0000 0000 0000 0111
   // Bit 0: Charging enabled        1 (on), 0 (off)
@@ -344,15 +343,17 @@ void JkBms::on_status_data_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->alarm_low_volume_sensor_, (float) data[offset + 23 + 3 * 38]);
 
   // 0xB2 0x31 0x32 0x33 0x34 0x35 0x36 0x00 0x00 0x00 0x00: Modify parameter password
+  auto password_begin = data.begin() + offset + 25 + 3 * 38;
   this->publish_state_(this->password_text_sensor_,
-                       std::string(data.begin() + offset + 25 + 3 * 38, data.begin() + offset + 35 + 3 * 38));
+                       std::string(password_begin, std::find(password_begin, password_begin + 10, '\0')));
 
   // 0xB3 0x00: Dedicated charger switch                                     1 (on)         Bool       0 (off), 1 (on)
   this->publish_state_(this->dedicated_charger_switch_binary_sensor_, (bool) data[offset + 36 + 3 * 38]);
 
   // 0xB4 0x49 0x6E 0x70 0x75 0x74 0x20 0x55 0x73: Device ID code
+  auto device_type_begin = data.begin() + offset + 38 + 3 * 38;
   this->publish_state_(this->device_type_text_sensor_,
-                       std::string(data.begin() + offset + 38 + 3 * 38, data.begin() + offset + 46 + 3 * 38));
+                       std::string(device_type_begin, std::find(device_type_begin, device_type_begin + 8, '\0')));
 
   // 0xB5 0x32 0x31 0x30 0x31: Date of manufacture
   // 0xB6 0x00 0x00 0xE2 0x00: System working hours
@@ -362,8 +363,10 @@ void JkBms::on_status_data_(const std::vector<uint8_t> &data) {
 
   // 0xB7 0x48 0x36 0x2E 0x58 0x5F 0x5F 0x53
   //      0x36 0x2E 0x31 0x2E 0x33 0x53 0x5F 0x5F: Software version number
-  this->publish_state_(this->software_version_text_sensor_,
-                       std::string(data.begin() + offset + 51 + 3 * 40, data.begin() + offset + 51 + 3 * 45));
+  auto software_version_begin = data.begin() + offset + 51 + 3 * 40;
+  this->publish_state_(
+      this->software_version_text_sensor_,
+      std::string(software_version_begin, std::find(software_version_begin, software_version_begin + 15, '\0')));
 
   // 0xB8 0x00: Whether to start current calibration
   // 0xB9 0x00 0x00 0x00 0x00: Actual battery capacity
@@ -373,8 +376,9 @@ void JkBms::on_status_data_(const std::vector<uint8_t> &data) {
 
   // 0xBA 0x42 0x54 0x33 0x30 0x37 0x32 0x30 0x32 0x30 0x31 0x32 0x30
   //      0x30 0x30 0x30 0x32 0x30 0x30 0x35 0x32 0x31 0x30 0x30 0x31: Manufacturer ID naming
+  auto manufacturer_begin = data.begin() + offset + 59 + 3 * 45;
   this->publish_state_(this->manufacturer_text_sensor_,
-                       std::string(data.begin() + offset + 59 + 3 * 45, data.begin() + offset + 83 + 3 * 45));
+                       std::string(manufacturer_begin, std::find(manufacturer_begin, manufacturer_begin + 24, '\0')));
 
   // 0xC0 0x01: Protocol version number
   this->publish_state_(this->protocol_version_sensor_, (float) data[offset + 84 + 3 * 45]);
@@ -501,21 +505,22 @@ void JkBms::publish_state_(text_sensor::TextSensor *text_sensor, const std::stri
   text_sensor->publish_state(state);
 }
 
-std::string JkBms::error_bits_to_string_(const uint16_t mask) {
-  bool first = true;
-  std::string errors_list = "";
+std::string JkBms::error_bits_to_string_(const uint16_t mask, const LookupTable &errors, const uint8_t bits) {
+  std::string errors_list;
 
-  if (mask) {
-    for (int i = 0; i < ERRORS_SIZE; i++) {
-      if (mask & (1 << i)) {
-        if (first) {
-          first = false;
-        } else {
-          errors_list.append(";");
-        }
-        errors_list.append(ERRORS[i]);
-      }
-    }
+  for (uint8_t i = 0; i < bits; i++) {
+    if ((mask & (1UL << i)) == 0)
+      continue;
+
+    // Bits without a label (reserved or suppressed via `error_overrides`) and bits beyond
+    // the configured table are reported by the raw bitmask sensor only.
+    const char *label = errors.get(i);
+    if (label == nullptr || label[0] == '\0')
+      continue;
+
+    if (!errors_list.empty())
+      errors_list.append(";");
+    errors_list.append(label);
   }
 
   return errors_list;

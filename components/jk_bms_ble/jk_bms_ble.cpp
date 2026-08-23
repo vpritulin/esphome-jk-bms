@@ -118,11 +118,13 @@ void JkBmsBle::dump_config() {  // NOLINT(google-readability-function-size,reada
   LOG_SENSOR("", "Temperature Sensor 3", this->temperatures_[2].temperature_sensor_);
   LOG_SENSOR("", "Temperature Sensor 4", this->temperatures_[3].temperature_sensor_);
   LOG_SENSOR("", "State Of Charge", this->state_of_charge_sensor_);
+  LOG_SENSOR("", "State Of Health", this->state_of_health_sensor_);
   LOG_SENSOR("", "Capacity Remaining", this->capacity_remaining_sensor_);
   LOG_SENSOR("", "Total Battery Capacity Setting", this->total_battery_capacity_setting_sensor_);
   LOG_SENSOR("", "Charging Cycles", this->charging_cycles_sensor_);
   LOG_SENSOR("", "Total Charging Cycle Capacity", this->total_charging_cycle_capacity_sensor_);
   LOG_SENSOR("", "Total Runtime", this->total_runtime_sensor_);
+  LOG_SENSOR("", "Power On Count", this->power_on_count_sensor_);
   LOG_SENSOR("", "Heating Current", this->heating_current_sensor_);
   LOG_TEXT_SENSOR("", "Operation Status", this->operation_status_text_sensor_);
   LOG_TEXT_SENSOR("", "Total Runtime Formatted", this->total_runtime_formatted_text_sensor_);
@@ -142,6 +144,19 @@ void JkBmsBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gat
     case ESP_GATTC_DISCONNECT_EVT: {
       this->node_state = espbt::ClientState::IDLE;
       this->status_notification_received_ = false;
+
+      if (this->notify_handle_ != 0) {
+        auto status = esp_ble_gattc_unregister_for_notify(this->parent()->get_gattc_if(),
+                                                            this->parent()->get_remote_bda(), this->notify_handle_);
+        if (status) {
+          ESP_LOGW(TAG, "esp_ble_gattc_unregister_for_notify failed, status=%d", status);
+        }
+      }
+      this->notify_handle_ = 0;
+      this->char_handle_ = 0;
+
+      this->frame_buffer_.clear();
+
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
@@ -264,7 +279,7 @@ void JkBmsBle::assemble(const uint8_t *data, uint16_t length) {
   }
 
   // Flush buffer on every preamble
-  if (data[0] == 0x55 && data[1] == 0xAA && data[2] == 0xEB && data[3] == 0x90) {
+  if (length >= 4 && data[0] == 0x55 && data[1] == 0xAA && data[2] == 0xEB && data[3] == 0x90) {
     this->frame_buffer_.clear();
   }
 
@@ -376,19 +391,32 @@ void JkBmsBle::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // 10    2   0x01 0x0D              Voltage cell 03       0.001        V
   // ...
   uint8_t cells = 24 + (offset / 2);
+  uint8_t cells_enabled = 0;
   float cell_voltage_min = 100.0f;
   float cell_voltage_max = -100.0f;
+  float average_cell_voltage = 0.0f;
+  uint8_t cell_voltage_min_number = 0;
+  uint8_t cell_voltage_max_number = 0;
   for (uint8_t i = 0; i < cells; i++) {
     float cell_voltage = (float) jk_get_16bit(i * 2 + 6) * 0.001f;
     float cell_resistance = (float) jk_get_16bit(i * 2 + 64 + offset) * 0.001f;
+    if (cell_voltage > 0) {
+      average_cell_voltage += cell_voltage;
+      cells_enabled++;
+    }
     if (cell_voltage > 0 && cell_voltage < cell_voltage_min) {
       cell_voltage_min = cell_voltage;
+      cell_voltage_min_number = i + 1;
     }
     if (cell_voltage > cell_voltage_max) {
       cell_voltage_max = cell_voltage;
+      cell_voltage_max_number = i + 1;
     }
     this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
     this->publish_state_(this->cells_[i].cell_resistance_sensor_, cell_resistance);
+  }
+  if (cells_enabled > 0) {
+    average_cell_voltage = average_cell_voltage / cells_enabled;
   }
   this->publish_state_(this->cell_voltage_min_sensor_, cell_voltage_min);
   this->publish_state_(this->cell_voltage_max_sensor_, cell_voltage_max);
@@ -405,15 +433,14 @@ void JkBmsBle::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
            data[56 + offset], data[57 + offset]);
 
   // 58    2   0x00 0x0D              Average Cell Voltage  0.001        V
-  this->publish_state_(this->average_cell_voltage_sensor_, (float) jk_get_16bit(58 + offset) * 0.001f);
-
   // 60    2   0x00 0x00              Delta Cell Voltage    0.001        V
-  this->publish_state_(this->delta_cell_voltage_sensor_, (float) jk_get_16bit(60 + offset) * 0.001f);
-
   // 62    1   0x00                   Cell voltage max cell number      1
-  this->publish_state_(this->cell_voltage_max_cell_number_sensor_, (float) data[62 + offset] + 1);
   // 63    1   0x00                   Cell voltage min cell number      1
-  this->publish_state_(this->cell_voltage_min_cell_number_sensor_, (float) data[63 + offset] + 1);
+  // Computed locally instead of trusting the device-reported fields above (upstream #582).
+  this->publish_state_(this->average_cell_voltage_sensor_, average_cell_voltage);
+  this->publish_state_(this->delta_cell_voltage_sensor_, cell_voltage_max - cell_voltage_min);
+  this->publish_state_(this->cell_voltage_max_cell_number_sensor_, (float) cell_voltage_max_number);
+  this->publish_state_(this->cell_voltage_min_cell_number_sensor_, (float) cell_voltage_min_number);
   // 64    2   0x9D 0x01              Resistance Cell 01    0.001        Ohm
   // 66    2   0x96 0x01              Resistance Cell 02    0.001        Ohm
   // 68    2   0x8C 0x01              Resistance Cell 03    0.001        Ohm
@@ -440,7 +467,7 @@ void JkBmsBle::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // 122   4   0x00 0x00 0x00 0x00    Battery power         0.001        W
   // 126   4   0x00 0x00 0x00 0x00    Charge current        0.001        A
   float current = (float) ((int32_t) jk_get_32bit(126 + offset)) * 0.001f;
-  this->publish_state_(this->current_sensor_, (float) ((int32_t) jk_get_32bit(126 + offset)) * 0.001f);
+  this->publish_state_(this->current_sensor_, current);
 
   // Don't use byte 122 because it's unsigned
   // float power = (float) ((int32_t) jk_get_32bit(122 + offset)) * 0.001f;
@@ -618,9 +645,9 @@ void JkBmsBle::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // 154   4   0x3D 0x04 0x00 0x00    Cycle_Capacity       0.001         Ah
   this->publish_state_(this->total_charging_cycle_capacity_sensor_, (float) jk_get_32bit(154 + offset) * 0.001f);
 
-  // 158   1   0x64                   SOCSOH
-  ESP_LOGD(TAG, "SOCSOH: 0x%02X (always 0x64?)", data[158 + offset]);
-  
+  // 158   1   0x64                   SOH                  1.0           %
+  this->publish_state_(this->state_of_health_sensor_, (float) data[158 + offset]);
+
   // 159   1   0x00                   Precharge
 
   this->publish_state_(this->status_precharging_binary_sensor_, (bool) check_bit_(data[159+ offset], 1));
@@ -826,8 +853,10 @@ void JkBmsBle::decode_jk04_cell_info_(const std::vector<uint8_t> &data) {
   // 198   4   0x00 0x00 0x00 0x00    Cell resistance 25                 Ohm
   //                                  https://github.com/jblance/mpp-solar/issues/98#issuecomment-823701486
   uint8_t cells = (uint8_t) this->cell_count_number_->state;
+  uint8_t cells_enabled = 0;
   float cell_voltage_min = 100.0f;
   float cell_voltage_max = -100.0f;
+  float average_cell_voltage = 0.0f;
   float total_voltage = 0.0f;
   uint8_t cell_voltage_min_cell_number = 0;
   uint8_t cell_voltage_max_cell_number = 0;
@@ -835,6 +864,10 @@ void JkBmsBle::decode_jk04_cell_info_(const std::vector<uint8_t> &data) {
     float cell_voltage = (float) ieee_float_(jk_get_32bit(i * 4 + 6));
     float cell_resistance = (float) ieee_float_(jk_get_32bit(i * 4 + 102));
     total_voltage = total_voltage + cell_voltage;
+    if (cell_voltage > 0) {
+      average_cell_voltage += cell_voltage;
+      cells_enabled++;
+    }
     if (cell_voltage > 0 && cell_voltage < cell_voltage_min) {
       cell_voltage_min = cell_voltage;
       cell_voltage_min_cell_number = i + 1;
@@ -846,6 +879,9 @@ void JkBmsBle::decode_jk04_cell_info_(const std::vector<uint8_t> &data) {
     this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
     this->publish_state_(this->cells_[i].cell_resistance_sensor_, cell_resistance);
   }
+  if (cells_enabled > 0) {
+    average_cell_voltage = average_cell_voltage / cells_enabled;
+  }
 
   this->publish_state_(this->cell_voltage_min_sensor_, cell_voltage_min);
   this->publish_state_(this->cell_voltage_max_sensor_, cell_voltage_max);
@@ -854,10 +890,10 @@ void JkBmsBle::decode_jk04_cell_info_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->total_voltage_sensor_, total_voltage);
 
   // 202   4   0x03 0x95 0x56 0x40    Average Cell Voltage               V
-  this->publish_state_(this->average_cell_voltage_sensor_, (float) ieee_float_(jk_get_32bit(202)));
-
   // 206   4   0x00 0xBE 0x90 0x3B    Delta Cell Voltage                 V
-  this->publish_state_(this->delta_cell_voltage_sensor_, (float) ieee_float_(jk_get_32bit(206)));
+  // Computed locally instead of trusting the device-reported fields above (upstream #582).
+  this->publish_state_(this->average_cell_voltage_sensor_, average_cell_voltage);
+  this->publish_state_(this->delta_cell_voltage_sensor_, cell_voltage_max - cell_voltage_min);
 
   // 210   4   0x00 0x00 0x00 0x00    Unknown210
   ESP_LOGD(TAG, "Unknown210: 0x%02X 0x%02X 0x%02X 0x%02X (always 0x00 0x00 0x00 0x00)", data[210], data[211], data[212],
@@ -1309,6 +1345,7 @@ void JkBmsBle::decode_device_info_(const std::vector<uint8_t> &data) {
   ESP_LOGI(TAG, "  Software version: %s", std::string(data.begin() + 30, data.begin() + 30 + 8).c_str());
   ESP_LOGI(TAG, "  Uptime: %d s", jk_get_32bit(38));
   ESP_LOGI(TAG, "  Power on count: %d", jk_get_32bit(42));
+  this->publish_state_(this->power_on_count_sensor_, (float) jk_get_32bit(42));
   ESP_LOGI(TAG, "  Device name: %s", std::string(data.begin() + 46, data.begin() + 46 + 16).c_str());
   ESP_LOGI(TAG, "  Device passcode: %s", std::string(data.begin() + 62, data.begin() + 62 + 16).c_str());
   ESP_LOGI(TAG, "  Manufacturing date: %s", std::string(data.begin() + 78, data.begin() + 78 + 8).c_str());
@@ -1409,6 +1446,7 @@ void JkBmsBle::publish_device_unavailable_() {
   this->publish_state_(discharging_power_sensor_, NAN);
   this->publish_state_(power_tube_temperature_sensor_, NAN);
   this->publish_state_(state_of_charge_sensor_, NAN);
+  this->publish_state_(state_of_health_sensor_, NAN);
   this->publish_state_(capacity_remaining_sensor_, NAN);
   this->publish_state_(total_battery_capacity_setting_sensor_, NAN);
   this->publish_state_(charging_cycles_sensor_, NAN);

@@ -14,9 +14,19 @@ CONF_OPERATION_STATUS = "operation_status"
 CONF_TOTAL_RUNTIME_FORMATTED = "total_runtime_formatted"
 CONF_BUZZER_MODE = "buzzer_mode"
 CONF_BATTERY_TYPE = "battery_type"
+CONF_DEVICE_MODEL = "device_model"
+CONF_HARDWARE_VERSION = "hardware_version"
+CONF_SOFTWARE_VERSION = "software_version"
+CONF_PROTOCOL_VERSION = "protocol_version"
+CONF_MANUFACTURING_DATE = "manufacturing_date"
 
 ICON_ERRORS = "mdi:alert-circle-outline"
 ICON_OPERATION_STATUS = "mdi:heart-pulse"
+ICON_DEVICE_MODEL = "mdi:chip"
+ICON_HARDWARE_VERSION = "mdi:chip"
+ICON_SOFTWARE_VERSION = "mdi:application-cog"
+ICON_PROTOCOL_VERSION = "mdi:transit-connection-variant"
+ICON_MANUFACTURING_DATE = "mdi:calendar"
 
 TEXT_SENSORS = [
     CONF_ERRORS,
@@ -24,6 +34,11 @@ TEXT_SENSORS = [
     CONF_TOTAL_RUNTIME_FORMATTED,
     CONF_BUZZER_MODE,
     CONF_BATTERY_TYPE,
+    CONF_DEVICE_MODEL,
+    CONF_HARDWARE_VERSION,
+    CONF_SOFTWARE_VERSION,
+    CONF_PROTOCOL_VERSION,
+    CONF_MANUFACTURING_DATE,
 ]
 
 CONFIG_SCHEMA = cv.Schema(
@@ -59,6 +74,36 @@ CONFIG_SCHEMA = cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(text_sensor.TextSensor),
                 cv.Optional(CONF_ICON, default=ICON_OPERATION_STATUS): cv.icon,
+            }
+        ),
+        cv.Optional(CONF_DEVICE_MODEL): text_sensor.TEXT_SENSOR_SCHEMA.extend(
+            {
+                cv.GenerateID(): cv.declare_id(text_sensor.TextSensor),
+                cv.Optional(CONF_ICON, default=ICON_DEVICE_MODEL): cv.icon,
+            }
+        ),
+        cv.Optional(CONF_HARDWARE_VERSION): text_sensor.TEXT_SENSOR_SCHEMA.extend(
+            {
+                cv.GenerateID(): cv.declare_id(text_sensor.TextSensor),
+                cv.Optional(CONF_ICON, default=ICON_HARDWARE_VERSION): cv.icon,
+            }
+        ),
+        cv.Optional(CONF_SOFTWARE_VERSION): text_sensor.TEXT_SENSOR_SCHEMA.extend(
+            {
+                cv.GenerateID(): cv.declare_id(text_sensor.TextSensor),
+                cv.Optional(CONF_ICON, default=ICON_SOFTWARE_VERSION): cv.icon,
+            }
+        ),
+        cv.Optional(CONF_PROTOCOL_VERSION): text_sensor.TEXT_SENSOR_SCHEMA.extend(
+            {
+                cv.GenerateID(): cv.declare_id(text_sensor.TextSensor),
+                cv.Optional(CONF_ICON, default=ICON_PROTOCOL_VERSION): cv.icon,
+            }
+        ),
+        cv.Optional(CONF_MANUFACTURING_DATE): text_sensor.TEXT_SENSOR_SCHEMA.extend(
+            {
+                cv.GenerateID(): cv.declare_id(text_sensor.TextSensor),
+                cv.Optional(CONF_ICON, default=ICON_MANUFACTURING_DATE): cv.icon,
             }
         ),
     }

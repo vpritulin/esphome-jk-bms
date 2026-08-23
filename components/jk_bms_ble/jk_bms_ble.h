@@ -264,6 +264,9 @@ void set_alarm_battempsensor5absent_binary_sensor(binary_sensor::BinarySensor *a
   void set_state_of_charge_sensor(sensor::Sensor *state_of_charge_sensor) {
     state_of_charge_sensor_ = state_of_charge_sensor;
   }
+  void set_state_of_health_sensor(sensor::Sensor *state_of_health_sensor) {
+    state_of_health_sensor_ = state_of_health_sensor;
+  }
   void set_capacity_remaining_sensor(sensor::Sensor *capacity_remaining_sensor) {
     capacity_remaining_sensor_ = capacity_remaining_sensor;
   }
@@ -277,6 +280,9 @@ void set_alarm_battempsensor5absent_binary_sensor(binary_sensor::BinarySensor *a
     total_charging_cycle_capacity_sensor_ = total_charging_cycle_capacity_sensor;
   }
   void set_total_runtime_sensor(sensor::Sensor *total_runtime_sensor) { total_runtime_sensor_ = total_runtime_sensor; }
+  void set_power_on_count_sensor(sensor::Sensor *power_on_count_sensor) {
+    power_on_count_sensor_ = power_on_count_sensor;
+  }
   void set_balancing_current_sensor(sensor::Sensor *balancing_current_sensor) {
     balancing_current_sensor_ = balancing_current_sensor;
   }
@@ -436,11 +442,13 @@ void set_alarm_battempsensor5absent_binary_sensor(binary_sensor::BinarySensor *a
   sensor::Sensor *discharging_power_sensor_;
   sensor::Sensor *power_tube_temperature_sensor_;
   sensor::Sensor *state_of_charge_sensor_;
+  sensor::Sensor *state_of_health_sensor_;
   sensor::Sensor *capacity_remaining_sensor_;
   sensor::Sensor *total_battery_capacity_setting_sensor_;
   sensor::Sensor *charging_cycles_sensor_;
   sensor::Sensor *total_charging_cycle_capacity_sensor_;
   sensor::Sensor *total_runtime_sensor_;
+  sensor::Sensor *power_on_count_sensor_;
   sensor::Sensor *balancing_current_sensor_;
   sensor::Sensor *errors_bitmask_sensor_;
   sensor::Sensor *emergency_time_countdown_sensor_;
@@ -470,8 +478,8 @@ void set_alarm_battempsensor5absent_binary_sensor(binary_sensor::BinarySensor *a
   std::vector<uint8_t> frame_buffer_;
   bool status_notification_received_ = false;
   uint8_t no_response_count_{0};
-  uint16_t char_handle_;
-  uint16_t notify_handle_;
+  uint16_t char_handle_{0};
+  uint16_t notify_handle_{0};
   uint32_t last_cell_info_{0};
   uint32_t last_device_info_{0};  
 

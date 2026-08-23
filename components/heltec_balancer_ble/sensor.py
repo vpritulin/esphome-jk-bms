@@ -7,6 +7,7 @@ from esphome.const import (
     DEVICE_CLASS_EMPTY,
     DEVICE_CLASS_TEMPERATURE,
     DEVICE_CLASS_VOLTAGE,
+    ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_EMPTY,
     ICON_TIMELAPSE,
     STATE_CLASS_MEASUREMENT,
@@ -82,6 +83,7 @@ CONF_TOTAL_VOLTAGE = "total_voltage"
 CONF_TEMPERATURE_SENSOR_1 = "temperature_sensor_1"
 CONF_TEMPERATURE_SENSOR_2 = "temperature_sensor_2"
 CONF_TOTAL_RUNTIME = "total_runtime"
+CONF_POWER_ON_COUNT = "power_on_count"
 CONF_BALANCING_CURRENT = "balancing_current"
 CONF_ERRORS_BITMASK = "errors_bitmask"
 CONF_CELL_DETECTION_FAILED_BITMASK = "cell_detection_failed_bitmask"
@@ -93,6 +95,7 @@ CONF_CELL_EXCESSIVE_LINE_RESISTANCE_BITMASK = "cell_excessive_line_resistance_bi
 UNIT_AMPERE_HOURS = "Ah"
 UNIT_OHM = "Ω"
 UNIT_SECONDS = "s"
+ICON_POWER_ON_COUNT = "mdi:power-cycle"
 
 ICON_CURRENT_DC = "mdi:current-dc"
 ICON_CELL_RESISTANCE = "mdi:omega"
@@ -163,6 +166,7 @@ SENSORS = [
     CONF_TEMPERATURE_SENSOR_1,
     CONF_TEMPERATURE_SENSOR_2,
     CONF_TOTAL_RUNTIME,
+    CONF_POWER_ON_COUNT,
     CONF_BALANCING_CURRENT,
     CONF_ERRORS_BITMASK,
     CONF_CELL_DETECTION_FAILED_BITMASK,
@@ -588,6 +592,14 @@ CONFIG_SCHEMA = cv.Schema(
             accuracy_decimals=0,
             device_class=DEVICE_CLASS_EMPTY,
             state_class=STATE_CLASS_TOTAL_INCREASING,
+        ),
+        cv.Optional(CONF_POWER_ON_COUNT): sensor.sensor_schema(
+            unit_of_measurement=UNIT_EMPTY,
+            icon=ICON_POWER_ON_COUNT,
+            accuracy_decimals=0,
+            device_class=DEVICE_CLASS_EMPTY,
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         ),
         cv.Optional(CONF_BALANCING_CURRENT): sensor.sensor_schema(
             unit_of_measurement=UNIT_AMPERE,

@@ -1,17 +1,18 @@
 #pragma once
 
-#include "switch/jk_switch.h"
-#include "number/jk_number.h"
+#include "jk_switch.h"
+#include "jk_number.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "../jk_rs485_sniffer/jk_rs485_sniffer.h"
 //#include "esphome/core/component.h"
-
-float uint32_to_float(const uint8_t* byteArray);
-float int32_to_float(const uint8_t* byteArray);
-float uint16_to_float(const uint8_t *byteArray);
-float int16_to_float(const uint8_t *byteArray);
+#include "esphome/core/preferences.h"
+#include "cell_extra_resistance.h"
+#include <memory>
+#include "incident_recorder.h"
+#include "overcurrent_watch.h"
+#include "settings_watch.h"
 
 namespace esphome {
 
@@ -21,6 +22,15 @@ class JkRS485Sniffer;  // Declaración anticipada
 
 
 namespace jk_rs485_bms {
+
+// Was previously declared/defined at global scope (jk_rs485_bms.cpp), which
+// risked a symbol collision with any other ESPHome component that happens to
+// declare a same-named free function at global scope. Moved into this
+// namespace instead.
+float uint32_to_float(const uint8_t* byteArray);
+float int32_to_float(const uint8_t* byteArray);
+float uint16_to_float(const uint8_t *byteArray);
+float int16_to_float(const uint8_t *byteArray);
 
 class JkRS485BmsSwitch;  // Declaración anticipada de JkRS485BmsSwitch
 class JkRS485BmsNumber;  // Declaración anticipada de JkRS485BmsNumber
@@ -47,22 +57,28 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
 
   virtual ~JkRS485Bms() = default; // Destructor por defecto
 
-
-  void JkRS485Bms_init(void);
-
-
+  void set_offline_timeout(uint32_t offline_timeout) { this->offline_timeout_ = offline_timeout; }
   void set_sniffer_parent(jk_rs485_sniffer::JkRS485Sniffer *parent);
   
   jk_rs485_sniffer::JkRS485Sniffer* get_sniffer_parent(void); // Nuevo método para obtener el parent
   
   void set_address(uint8_t address) { address_ = address; }
 
-  uint8_t get_address() const { return this->address_; }
+  uint8_t get_address() const override { return this->address_; }
+  // Last alarm bitmask received, all 32 bits. Only valid while the errors_bitmask sensor is not NaN.
+  uint32_t errors_bitmask() const { return this->errors_bitmask_; }
 
   void trigger_bms2sniffer_event(std::string event, std::uint8_t frame_type);
 
-  void trigger_bms2sniffer_switch16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame);
-  void trigger_bms2sniffer_number16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame);
+  // False, and the write is reported as failed, while this BMS is not connected
+  bool accepts_write(std::uint16_t register_address, std::uint8_t third_element_of_frame);
+
+  void trigger_bms2sniffer_switch16_event(std::uint16_t register_address, std::uint8_t third_element_of_frame, const JkRS485BmsSwitch *changed, bool state);
+  void trigger_bms2sniffer_number16_event(std::uint16_t register_address, std::uint8_t third_element_of_frame, const JkRS485BmsNumber *changed, float value);
+  bool accepts_setting(uint8_t third_element_of_frame, uint16_t register_address, int32_t value) override;
+  void write_rejected(uint16_t register_address, uint8_t third_element_of_frame, const char *reason);
+  void set_check_settings(bool check_settings) { this->check_settings_ = check_settings; }
+  void on_broadcast_uint16(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value, uint16_t mask) override;
   
   void trigger_bms2sniffer_switch_or_number_uint32_event(std::uint16_t register_address,std::uint8_t third_element_of_frame, std::uint32_t value);
   void trigger_bms2sniffer_switch_or_number_int32_event(std::uint16_t register_address,std::uint8_t third_element_of_frame, std::int32_t value);
@@ -163,6 +179,15 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   }
   void set_cell_voltage_sensor(uint8_t cell, sensor::Sensor *cell_voltage_sensor) {
     this->cells_[cell].cell_voltage_sensor_ = cell_voltage_sensor;
+  }
+  void set_cell_extra_resistance_sensor(uint8_t cell, sensor::Sensor *cell_extra_resistance_sensor) {
+    this->cell_extra_resistance_sensors_[cell] = cell_extra_resistance_sensor;
+  }
+  void set_cell_extra_resistance_max_sensor(sensor::Sensor *cell_extra_resistance_max_sensor) {
+    cell_extra_resistance_max_sensor_ = cell_extra_resistance_max_sensor;
+  }
+  void set_cell_extra_resistance_max_cell_number_sensor(sensor::Sensor *cell_extra_resistance_max_cell_number_sensor) {
+    cell_extra_resistance_max_cell_number_sensor_ = cell_extra_resistance_max_cell_number_sensor;
   }
   void set_cell_resistance_sensor(uint8_t cell, sensor::Sensor *cell_resistance_sensor) {
     this->cells_[cell].cell_resistance_sensor_ = cell_resistance_sensor;
@@ -607,6 +632,7 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
 
 
   void set_errors_text_sensor(text_sensor::TextSensor *errors_text_sensor) { errors_text_sensor_ = errors_text_sensor; }
+  void set_errors_bitmask_hex_text_sensor(text_sensor::TextSensor *sensor) { errors_bitmask_hex_text_sensor_ = sensor; }
   void set_operation_status_text_sensor(text_sensor::TextSensor *operation_status_text_sensor) {
     operation_status_text_sensor_ = operation_status_text_sensor;
   }
@@ -667,31 +693,69 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
 
 
   void dump_config() override;
+  void setup() override;
 
   void on_jk_rs485_sniffer_data(const uint8_t &origin_address, const uint8_t &frame_type, const std::vector<uint8_t> &data,const std::string &nodes_available) override;
+  void on_live_data(const uint8_t *data) override;
+  void on_write_verified(uint16_t reg) override;
+  bool get_discharge(float *seconds_over, float *current, float *limit) const override {
+    *seconds_over = this->discharge_overcurrent_.elapsed();
+    *current = -this->last_current_;
+    *limit = this->get_discharge_limit();
+    return this->online_;
+  }
+  const int32_t *get_settings() const override { return this->settings_steady_ok_ ? this->settings_steady_ : nullptr; }
+
+  void on_safe_shutdown() override;
+  void loop() override;
+  void on_incident_elsewhere() override { this->incident_(IncidentRecorder::OTHER_BMS); }
+  bool get_snapshot(jk_rs485_sniffer::BmsSnapshot *snapshot) const override;
+  bool load_incident(uint32_t number, std::vector<uint8_t> *raw) override;
+  void set_last_incident_text_sensor(text_sensor::TextSensor *sensor) { this->last_incident_text_sensor_ = sensor; }
+  // Saves the last minute now, as if something had happened
+  void record_incident() { this->incident_(IncidentRecorder::ASKED); }
+  // Writes the saved incidents to the log, one line per reading
+  void log_incidents();
+  // Starts the measurement of the connections again, after repairing one of them
+  void reset_cell_extra_resistance();
+  // The present settings are right: save them as the copy to compare with
+  void accept_settings();
+  // Seconds that the discharge has been over the limit of the BMS, 0 when it is not
+  float get_discharge_overcurrent_time() const { return this->discharge_overcurrent_.elapsed(); }
+  // A, as set in the BMS. 0: not read yet
+  float get_discharge_limit() const { return this->settings_ok_ ? this->settings_raw_[14] / 1000.0f : 0.0f; }
+  void set_overcurrent_time_left_sensor(sensor::Sensor *sensor) { this->overcurrent_time_left_sensor_ = sensor; }
+  void set_overcurrent_warning_binary_sensor(binary_sensor::BinarySensor *sensor) {
+    this->overcurrent_warning_binary_sensor_ = sensor;
+  }
+  void set_settings_changed_text_sensor(text_sensor::TextSensor *sensor) { this->settings_changed_text_sensor_ = sensor; }
+  void set_settings_different_text_sensor(text_sensor::TextSensor *sensor) {
+    this->settings_different_text_sensor_ = sensor;
+  }
 
   void update() override;
 
   //bool write_register(uint8_t address, uint32_t value, uint8_t length);
 
  protected:
-  jk_rs485_sniffer::JkRS485Sniffer *parent_;
+  jk_rs485_sniffer::JkRS485Sniffer *parent_{nullptr};
   ProtocolVersion protocol_version_{PROTOCOL_VERSION_JK02_32S};
 
-  uint8_t address_;
-  uint8_t battery_total_alarms_count_;
-  uint8_t battery_total_alarms_active_;
+  uint8_t address_{0};
+  uint8_t battery_total_alarms_count_{0};
+  uint8_t battery_total_alarms_active_{0};
+  uint8_t settings_cell_count_{0};  // as last read from the BMS, 0 = settings not received
   std::string nodes_available;
   //std::vector<JkRS485BmsSwitch *> switches_; 
 
   struct CellInfo {
-    sensor::Sensor* cell_voltage_sensor_;  // Puntero al sensor de voltaje
-    sensor::Sensor* cell_resistance_sensor_;  // Puntero al sensor de resistencia
+    sensor::Sensor* cell_voltage_sensor_{nullptr};  // Puntero al sensor de voltaje
+    sensor::Sensor* cell_resistance_sensor_{nullptr};  // Puntero al sensor de resistencia
   };  
 
   struct CellInformation {
-    sensor::Sensor *cell_voltage_sensor_; 
-    sensor::Sensor *cell_resistance_sensor_; 
+    sensor::Sensor *cell_voltage_sensor_{nullptr}; 
+    sensor::Sensor *cell_resistance_sensor_{nullptr}; 
   };
   struct Temperature {
     sensor::Sensor *temperature_sensor_{nullptr};
@@ -700,17 +764,105 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   //IF I insert follow array of 4 elements (despite it is not used at all), the "0x01 address 3th cell voltage' problem goes away
   CellInfo cellsinfo_[4];
   CellInfo cells_[32];
+  CellExtraResistance cell_extra_resistance_;
+  uint32_t cell_extra_resistance_published_{0};
+  uint32_t cell_extra_resistance_saved_{0};      // when
+  float cell_extra_resistance_saved_weight_{0};  // and what, not to write the same again
+  ESPPreferenceObject cell_extra_resistance_pref_;
+  bool measures_connections_() const;
+  void save_cell_extra_resistance_();
+  sensor::Sensor *cell_extra_resistance_sensors_[32]{};
+  sensor::Sensor *cell_extra_resistance_max_sensor_{nullptr};
+  sensor::Sensor *cell_extra_resistance_max_cell_number_sensor_{nullptr};
+  void update_cell_extra_resistance_(const std::vector<uint8_t> &data, uint8_t offset, uint8_t cells);
+  void publish_cell_extra_resistance_(bool available);
   Temperature temperatures_[5];
 
   uint8_t no_response_count_{0};
+  uint32_t last_response_ms_{0};
+  uint32_t offline_timeout_{0};  // ms, 0: from update_interval
+  bool offline_published_{false};
+  bool online_{false};  // last reported state, for the log
+  bool settings_ok_{false};
+  bool check_settings_{true};
+  int32_t settings_raw_[34]{};  // registers 0x1000 to 0x1084 as last read from the BMS
+  bool cellinfo_ok_{false};
+  bool voltage_ok_{false};
+  float frame_voltage_{0.0f};  // of the last complete frame
+  uint8_t live_rejected_{0};
+  bool soc_ok_{false};
+  bool device_info_ok_{false};
+  uint16_t switches_register_raw_{0};  // register 0x1114 as last read from the BMS
+  uint16_t times_register_raw_{0};     // register 0x1504 as last read from the BMS
+  uint16_t times_register_expected_{0};  // value just written, or read once and not confirmed yet
+  bool times_expected_{false};
+  bool merge_uint16_(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value, uint16_t mask,
+                     uint16_t *merged);
+  uint32_t last_settings_ms_{0};
+  uint32_t last_cellinfo_ms_{0};
+  uint32_t errors_bitmask_{0};
+  static constexpr uint32_t ONLINE_DATA_MAX_AGE_MS = 60000;
+  static constexpr uint32_t OFFLINE_TIMEOUT_MIN_MS = 30000;
 
   void on_status_data_(const std::vector<uint8_t> &data);
   void publish_state_(binary_sensor::BinarySensor *binary_sensor, const bool &state);
+  void invalidate_state_(binary_sensor::BinarySensor *binary_sensor);
   void publish_state_(sensor::Sensor *sensor, float value);
   void publish_state_(JkRS485BmsSwitch *obj, const bool &state);
   void publish_state_(JkRS485BmsNumber *number, float value);  
   void publish_state_(text_sensor::TextSensor *text_sensor, const std::string &state);
   void publish_alarm_state_(binary_sensor::BinarySensor *binary_sensor, const bool &state);  
+  void publish_electrical_values_(float voltage, float current);
+  void publish_alarms_(uint32_t bitmask);
+
+  static constexpr uint8_t INCIDENTS = 3;  // the last ones are kept
+  void record_sample_(float voltage, float current, uint8_t soc);
+  void incident_(uint16_t reasons, bool other_alarm = false);
+  void save_incident_();
+  void publish_incident_(const IncidentRecorder::Record &record);
+  std::unique_ptr<IncidentRecorder> incidents_;  // only with its text sensor, it takes 2.5 kB
+  std::unique_ptr<IncidentRecorder::Record> incident_to_log_;
+  ESPPreferenceObject incident_prefs_[INCIDENTS];
+  uint32_t incident_number_to_log_{0};
+  uint16_t incident_line_to_log_{0};
+  uint32_t incident_alarms_{0};
+  uint16_t cell_max_mv_{0}, cell_min_mv_{0};  // of the last complete frame
+  uint16_t cell_mv_[32]{};
+  uint8_t last_soc_{0};
+  float temperature_max_{NAN};
+  uint8_t switches_{0};                       // bit 0: charge on, bit 1: discharge on
+  uint8_t incident_switches_{0};
+  bool incident_known_{false};  // the two above hold a previous reading
+  text_sensor::TextSensor *last_incident_text_sensor_{nullptr};
+
+  void watch_overcurrent_(float current);
+  float last_current_{0};
+  float last_voltage_{NAN};
+  OvercurrentWatch charge_overcurrent_;
+  OvercurrentWatch discharge_overcurrent_;
+  float overcurrent_left_{NAN};  // last published
+  bool overcurrent_warning_{false};
+  bool overcurrent_published_{false};
+  sensor::Sensor *overcurrent_time_left_sensor_{nullptr};
+  binary_sensor::BinarySensor *overcurrent_warning_binary_sensor_{nullptr};
+
+  static constexpr uint32_t SETTINGS_VERSION = 1;
+  struct SavedSettings {
+    uint32_t version;
+    int32_t value[WATCHED_SETTINGS];
+  };
+  void watch_settings_();
+  void publish_if_new_(text_sensor::TextSensor *sensor, std::string *last, const std::string &state);
+  ESPPreferenceObject settings_pref_;
+  SavedSettings settings_saved_{};
+  int32_t settings_last_[WATCHED_SETTINGS]{};    // of the last frame
+  int32_t settings_steady_[WATCHED_SETTINGS]{};  // read twice in a row
+  bool settings_accepted_[WATCHED_SETTINGS]{};   // changed from here, to be copied
+  bool settings_read_once_{false};
+  bool settings_steady_ok_{false};
+  std::string settings_changed_, settings_different_;  // last published
+  text_sensor::TextSensor *settings_changed_text_sensor_{nullptr};
+  text_sensor::TextSensor *settings_different_text_sensor_{nullptr};
   void publish_device_unavailable_();
   void reset_status_online_tracker_();
   void track_status_online_();
@@ -719,14 +871,13 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   bool status_notification_received_ = false;
 
   uint32_t last_cell_info_{0};
-  uint32_t throttle_;
+  uint32_t throttle_{0};
 
   void decode_jk02_cell_info_(const std::vector<uint8_t> &data);
   void decode_jk02_settings_(const std::vector<uint8_t> &data);
   void decode_jk04_cell_info_(const std::vector<uint8_t> &data);
   void decode_device_info_(const std::vector<uint8_t> &data);
 
-  std::string error_bits_to_string_(uint32_t bitmask);
   std::string mode_bits_to_string_(uint16_t bitmask);
 
   float get_temperature_(const uint16_t value) {
@@ -773,228 +924,229 @@ class JkRS485Bms : public PollingComponent, public jk_rs485_sniffer::JkRS485Snif
   }
 
   private:
-    JkRS485BmsSwitch *precharging_switch_;
-    JkRS485BmsSwitch *charging_switch_;
-    JkRS485BmsSwitch *discharging_switch_;
-    JkRS485BmsSwitch *balancer_switch_;
-    JkRS485BmsSwitch *emergency_switch_;
-    JkRS485BmsSwitch *heating_switch_;
-    JkRS485BmsSwitch *charging_float_mode_switch_;
-    JkRS485BmsSwitch *disable_temperature_sensors_switch_;
-    JkRS485BmsSwitch *display_always_on_switch_;
-    JkRS485BmsSwitch *smart_sleep_on_switch_;
-    JkRS485BmsSwitch *timed_stored_data_switch_;
-    JkRS485BmsSwitch *disable_pcl_module_switch_;
-    JkRS485BmsSwitch *gps_heartbeat_switch_;
-    JkRS485BmsSwitch *port_selection_switch_;
-    JkRS485BmsSwitch *special_charger_switch_;  
+    JkRS485BmsSwitch *precharging_switch_{nullptr};
+    JkRS485BmsSwitch *charging_switch_{nullptr};
+    JkRS485BmsSwitch *discharging_switch_{nullptr};
+    JkRS485BmsSwitch *balancer_switch_{nullptr};
+    JkRS485BmsSwitch *emergency_switch_{nullptr};
+    JkRS485BmsSwitch *heating_switch_{nullptr};
+    JkRS485BmsSwitch *charging_float_mode_switch_{nullptr};
+    JkRS485BmsSwitch *disable_temperature_sensors_switch_{nullptr};
+    JkRS485BmsSwitch *display_always_on_switch_{nullptr};
+    JkRS485BmsSwitch *smart_sleep_on_switch_{nullptr};
+    JkRS485BmsSwitch *timed_stored_data_switch_{nullptr};
+    JkRS485BmsSwitch *disable_pcl_module_switch_{nullptr};
+    JkRS485BmsSwitch *gps_heartbeat_switch_{nullptr};
+    JkRS485BmsSwitch *port_selection_switch_{nullptr};
+    JkRS485BmsSwitch *special_charger_switch_{nullptr};  
 
-    text_sensor::TextSensor *battery_type_text_sensor_;
-    text_sensor::TextSensor *password_text_sensor_;
-    text_sensor::TextSensor *info_device_serial_number_text_sensor_;
-    text_sensor::TextSensor *device_type_text_sensor_;
-    text_sensor::TextSensor *software_version_text_sensor_;
-    text_sensor::TextSensor *manufacturer_text_sensor_;
-    text_sensor::TextSensor *network_nodes_available_text_sensor_;
-    text_sensor::TextSensor *errors_text_sensor_;
-    text_sensor::TextSensor *operation_status_text_sensor_;
-    text_sensor::TextSensor *total_runtime_formatted_text_sensor_;
-    text_sensor::TextSensor *info_vendorid_text_sensor_;
-    text_sensor::TextSensor *info_hardware_version_text_sensor_;
-    text_sensor::TextSensor *info_software_version_text_sensor_;
-    text_sensor::TextSensor *info_device_name_text_sensor_;
-    text_sensor::TextSensor *info_device_password_text_sensor_;
-    text_sensor::TextSensor *info_device_setup_passcode_text_sensor_;
+    text_sensor::TextSensor *battery_type_text_sensor_{nullptr};
+    text_sensor::TextSensor *password_text_sensor_{nullptr};
+    text_sensor::TextSensor *info_device_serial_number_text_sensor_{nullptr};
+    text_sensor::TextSensor *device_type_text_sensor_{nullptr};
+    text_sensor::TextSensor *software_version_text_sensor_{nullptr};
+    text_sensor::TextSensor *manufacturer_text_sensor_{nullptr};
+    text_sensor::TextSensor *network_nodes_available_text_sensor_{nullptr};
+    text_sensor::TextSensor *errors_text_sensor_{nullptr};
+    text_sensor::TextSensor *errors_bitmask_hex_text_sensor_{nullptr};
+    text_sensor::TextSensor *operation_status_text_sensor_{nullptr};
+    text_sensor::TextSensor *total_runtime_formatted_text_sensor_{nullptr};
+    text_sensor::TextSensor *info_vendorid_text_sensor_{nullptr};
+    text_sensor::TextSensor *info_hardware_version_text_sensor_{nullptr};
+    text_sensor::TextSensor *info_software_version_text_sensor_{nullptr};
+    text_sensor::TextSensor *info_device_name_text_sensor_{nullptr};
+    text_sensor::TextSensor *info_device_password_text_sensor_{nullptr};
+    text_sensor::TextSensor *info_device_setup_passcode_text_sensor_{nullptr};
 
-    binary_sensor::BinarySensor *balancing_switch_binary_sensor_;
-    binary_sensor::BinarySensor *precharging_switch_binary_sensor_;
-    binary_sensor::BinarySensor *charging_switch_binary_sensor_;
-    binary_sensor::BinarySensor *discharging_switch_binary_sensor_;
-    binary_sensor::BinarySensor *dedicated_charger_switch_binary_sensor_;
+    binary_sensor::BinarySensor *balancing_switch_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *precharging_switch_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *charging_switch_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *discharging_switch_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *dedicated_charger_switch_binary_sensor_{nullptr};
 
-    binary_sensor::BinarySensor *status_online_binary_sensor_;
-    binary_sensor::BinarySensor *status_balancing_binary_sensor_;
-    binary_sensor::BinarySensor *status_precharging_binary_sensor_;  
-    binary_sensor::BinarySensor *status_charging_binary_sensor_;
-    binary_sensor::BinarySensor *status_discharging_binary_sensor_;
-    binary_sensor::BinarySensor *status_heating_binary_sensor_;
+    binary_sensor::BinarySensor *status_online_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *status_balancing_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *status_precharging_binary_sensor_{nullptr};  
+    binary_sensor::BinarySensor *status_charging_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *status_discharging_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *status_heating_binary_sensor_{nullptr};
 
-    binary_sensor::BinarySensor *alarm_wireres_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_mosotp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_cellquantity_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_cursensorerr_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_cellovp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_batovp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_chocp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_chscp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_chotp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_chutp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_cpuauxcommuerr_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_celluvp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_batuvp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_dchocp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_dchscp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_dchotp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_chargemos_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_dischargemos_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_gpsdisconneted_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_modifypwdintime_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_dischargeonfailed_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_batteryovertemp_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_temperaturesensoranomaly_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_plcmoduleanomaly_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_mostempsensorabsent_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_battempsensor1absent_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_battempsensor2absent_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_battempsensor3absent_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_battempsensor4absent_binary_sensor_;
-    binary_sensor::BinarySensor *alarm_battempsensor5absent_binary_sensor_;
+    binary_sensor::BinarySensor *alarm_wireres_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_mosotp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_cellquantity_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_cursensorerr_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_cellovp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_batovp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_chocp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_chscp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_chotp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_chutp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_cpuauxcommuerr_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_celluvp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_batuvp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_dchocp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_dchscp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_dchotp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_chargemos_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_dischargemos_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_gpsdisconneted_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_modifypwdintime_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_dischargeonfailed_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_batteryovertemp_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_temperaturesensoranomaly_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_plcmoduleanomaly_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_mostempsensorabsent_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_battempsensor1absent_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_battempsensor2absent_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_battempsensor3absent_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_battempsensor4absent_binary_sensor_{nullptr};
+    binary_sensor::BinarySensor *alarm_battempsensor5absent_binary_sensor_{nullptr};
 
-    sensor::Sensor *battery_total_alarms_count_sensor_;
-    sensor::Sensor *battery_total_alarms_active_sensor_;
-    sensor::Sensor *smart_sleep_time_sensor_;
-    sensor::Sensor *emergency_time_countdown_sensor_;
+    sensor::Sensor *battery_total_alarms_count_sensor_{nullptr};
+    sensor::Sensor *battery_total_alarms_active_sensor_{nullptr};
+    sensor::Sensor *smart_sleep_time_sensor_{nullptr};
+    sensor::Sensor *emergency_time_countdown_sensor_{nullptr};
 
 
 
-    sensor::Sensor *balancing_direction_sensor_;  
-    sensor::Sensor *max_discharging_current_sensor_;
-    sensor::Sensor *charging_overcurrent_protection_delay_sensor_;
-    sensor::Sensor *charging_overcurrent_protection_recovery_delay_sensor_;  
-    sensor::Sensor *discharging_overcurrent_protection_delay_sensor_;
-    sensor::Sensor *discharging_overcurrent_protection_recovery_delay_sensor_;  
-    sensor::Sensor *short_circuit_protection_delay_sensor_;
-    sensor::Sensor *short_circuit_protection_recovery_delay_sensor_;
-    sensor::Sensor *charging_overtemperature_protection_sensor_;
-    sensor::Sensor *charging_overtemperature_protection_recovery_sensor_;
-    sensor::Sensor *discharging_overtemperature_protection_sensor_;
-    sensor::Sensor *discharging_overtemperature_protection_recovery_sensor_;
-    sensor::Sensor *charging_lowtemperature_protection_sensor_;
-    sensor::Sensor *charging_lowtemperature_protection_recovery_sensor_;
-    sensor::Sensor *mos_overtemperature_protection_sensor_;
-    sensor::Sensor *mos_overtemperature_protection_recovery_sensor_;  
-    sensor::Sensor *scp_recovery_time_number_;    
-    sensor::Sensor *total_battery_capacity_number_;  
+    sensor::Sensor *balancing_direction_sensor_{nullptr};  
+    sensor::Sensor *max_discharging_current_sensor_{nullptr};
+    sensor::Sensor *charging_overcurrent_protection_delay_sensor_{nullptr};
+    sensor::Sensor *charging_overcurrent_protection_recovery_delay_sensor_{nullptr};  
+    sensor::Sensor *discharging_overcurrent_protection_delay_sensor_{nullptr};
+    sensor::Sensor *discharging_overcurrent_protection_recovery_delay_sensor_{nullptr};  
+    sensor::Sensor *short_circuit_protection_delay_sensor_{nullptr};
+    sensor::Sensor *short_circuit_protection_recovery_delay_sensor_{nullptr};
+    sensor::Sensor *charging_overtemperature_protection_sensor_{nullptr};
+    sensor::Sensor *charging_overtemperature_protection_recovery_sensor_{nullptr};
+    sensor::Sensor *discharging_overtemperature_protection_sensor_{nullptr};
+    sensor::Sensor *discharging_overtemperature_protection_recovery_sensor_{nullptr};
+    sensor::Sensor *charging_lowtemperature_protection_sensor_{nullptr};
+    sensor::Sensor *charging_lowtemperature_protection_recovery_sensor_{nullptr};
+    sensor::Sensor *mos_overtemperature_protection_sensor_{nullptr};
+    sensor::Sensor *mos_overtemperature_protection_recovery_sensor_{nullptr};  
+    sensor::Sensor *scp_recovery_time_number_{nullptr};    
+    sensor::Sensor *total_battery_capacity_number_{nullptr};  
 
-    sensor::Sensor *discharging_overcurrent_protection_release_time_sensor_;
-    sensor::Sensor *discharging_short_circuit_protection_release_time_sensor_;
-    sensor::Sensor *charging_overcurrent_protection_release_time_sensor_;
-    sensor::Sensor *charging_short_circuit_protection_release_time_sensor_;
-    sensor::Sensor *cell_undervoltage_protection_release_time_sensor_;
-    sensor::Sensor *cell_overvoltage_protection_release_time_sensor_;
+    sensor::Sensor *discharging_overcurrent_protection_release_time_sensor_{nullptr};
+    sensor::Sensor *discharging_short_circuit_protection_release_time_sensor_{nullptr};
+    sensor::Sensor *charging_overcurrent_protection_release_time_sensor_{nullptr};
+    sensor::Sensor *charging_short_circuit_protection_release_time_sensor_{nullptr};
+    sensor::Sensor *cell_undervoltage_protection_release_time_sensor_{nullptr};
+    sensor::Sensor *cell_overvoltage_protection_release_time_sensor_{nullptr};
 
-    sensor::Sensor *cell_count_real_sensor_;
-    sensor::Sensor *cell_voltage_min_sensor_;
-    sensor::Sensor *cell_voltage_max_sensor_;
-    sensor::Sensor *cell_resistance_min_sensor_;
-    sensor::Sensor *cell_resistance_max_sensor_;  
-    sensor::Sensor *cell_voltage_min_cell_number_sensor_;
-    sensor::Sensor *cell_voltage_max_cell_number_sensor_;
-    sensor::Sensor *cell_resistance_min_cell_number_sensor_;
-    sensor::Sensor *cell_resistance_max_cell_number_sensor_;  
-    sensor::Sensor *cell_delta_voltage_sensor_;
-    sensor::Sensor *cell_average_voltage_sensor_;
-    sensor::Sensor *temperature_powertube_sensor_;
-    sensor::Sensor *temperature_sensor_1_sensor_;
-    sensor::Sensor *temperature_sensor_2_sensor_;
-    sensor::Sensor *battery_voltage_sensor_;
-    sensor::Sensor *battery_current_sensor_;
-    sensor::Sensor *battery_power_sensor_;
-    sensor::Sensor *battery_power_charging_sensor_;
-    sensor::Sensor *battery_power_discharging_sensor_;
-    sensor::Sensor *battery_capacity_remaining_sensor_;
-    sensor::Sensor *battery_capacity_remaining_derived_sensor_;
-    sensor::Sensor *temperature_sensors_sensor_;
-    sensor::Sensor *charging_cycles_sensor_;
-    sensor::Sensor *battery_capacity_total_charging_cycle_sensor_;
-    sensor::Sensor *battery_strings_sensor_;
-    sensor::Sensor *errors_bitmask_sensor_;
-    sensor::Sensor *operation_mode_bitmask_sensor_;
-    sensor::Sensor *total_voltage_overvoltage_protection_sensor_;
-    sensor::Sensor *total_voltage_undervoltage_protection_sensor_;
-    sensor::Sensor *cell_voltage_overvoltage_delay_sensor_;
-    sensor::Sensor *cell_voltage_undervoltage_delay_sensor_;
-    sensor::Sensor *cell_pressure_difference_protection_sensor_;
-    sensor::Sensor *discharging_overcurrent_protection_sensor_;
-    sensor::Sensor *discharging_overcurrent_delay_sensor_;
-    sensor::Sensor *charging_overcurrent_protection_sensor_;
-    sensor::Sensor *charging_overcurrent_delay_sensor_;
-    sensor::Sensor *cell_balancing_starting_voltage_sensor_;
-    sensor::Sensor *balancing_opening_pressure_difference_sensor_;
-    sensor::Sensor *powertube_temperature_protection_sensor_;
-    sensor::Sensor *powertube_temperature_protection_recovery_sensor_;
-    sensor::Sensor *temperature_sensor_temperature_protection_sensor_;
-    sensor::Sensor *temperature_sensor_temperature_recovery_sensor_;
-    sensor::Sensor *temperature_sensor_temperature_difference_protection_sensor_;
-    sensor::Sensor *charging_high_temperature_protection_sensor_;
-    sensor::Sensor *discharging_high_temperature_protection_sensor_;
-    sensor::Sensor *charging_low_temperature_protection_sensor_;
-    sensor::Sensor *charging_low_temperature_recovery_sensor_;
-    sensor::Sensor *discharging_low_temperature_protection_sensor_;
-    sensor::Sensor *discharging_low_temperature_recovery_sensor_;
-    sensor::Sensor *battery_capacity_total_setting_sensor_;
-    sensor::Sensor *battery_soh_valuation_sensor_;
+    sensor::Sensor *cell_count_real_sensor_{nullptr};
+    sensor::Sensor *cell_voltage_min_sensor_{nullptr};
+    sensor::Sensor *cell_voltage_max_sensor_{nullptr};
+    sensor::Sensor *cell_resistance_min_sensor_{nullptr};
+    sensor::Sensor *cell_resistance_max_sensor_{nullptr};  
+    sensor::Sensor *cell_voltage_min_cell_number_sensor_{nullptr};
+    sensor::Sensor *cell_voltage_max_cell_number_sensor_{nullptr};
+    sensor::Sensor *cell_resistance_min_cell_number_sensor_{nullptr};
+    sensor::Sensor *cell_resistance_max_cell_number_sensor_{nullptr};  
+    sensor::Sensor *cell_delta_voltage_sensor_{nullptr};
+    sensor::Sensor *cell_average_voltage_sensor_{nullptr};
+    sensor::Sensor *temperature_powertube_sensor_{nullptr};
+    sensor::Sensor *temperature_sensor_1_sensor_{nullptr};
+    sensor::Sensor *temperature_sensor_2_sensor_{nullptr};
+    sensor::Sensor *battery_voltage_sensor_{nullptr};
+    sensor::Sensor *battery_current_sensor_{nullptr};
+    sensor::Sensor *battery_power_sensor_{nullptr};
+    sensor::Sensor *battery_power_charging_sensor_{nullptr};
+    sensor::Sensor *battery_power_discharging_sensor_{nullptr};
+    sensor::Sensor *battery_capacity_remaining_sensor_{nullptr};
+    sensor::Sensor *battery_capacity_remaining_derived_sensor_{nullptr};
+    sensor::Sensor *temperature_sensors_sensor_{nullptr};
+    sensor::Sensor *charging_cycles_sensor_{nullptr};
+    sensor::Sensor *battery_capacity_total_charging_cycle_sensor_{nullptr};
+    sensor::Sensor *battery_strings_sensor_{nullptr};
+    sensor::Sensor *errors_bitmask_sensor_{nullptr};
+    sensor::Sensor *operation_mode_bitmask_sensor_{nullptr};
+    sensor::Sensor *total_voltage_overvoltage_protection_sensor_{nullptr};
+    sensor::Sensor *total_voltage_undervoltage_protection_sensor_{nullptr};
+    sensor::Sensor *cell_voltage_overvoltage_delay_sensor_{nullptr};
+    sensor::Sensor *cell_voltage_undervoltage_delay_sensor_{nullptr};
+    sensor::Sensor *cell_pressure_difference_protection_sensor_{nullptr};
+    sensor::Sensor *discharging_overcurrent_protection_sensor_{nullptr};
+    sensor::Sensor *discharging_overcurrent_delay_sensor_{nullptr};
+    sensor::Sensor *charging_overcurrent_protection_sensor_{nullptr};
+    sensor::Sensor *charging_overcurrent_delay_sensor_{nullptr};
+    sensor::Sensor *cell_balancing_starting_voltage_sensor_{nullptr};
+    sensor::Sensor *balancing_opening_pressure_difference_sensor_{nullptr};
+    sensor::Sensor *powertube_temperature_protection_sensor_{nullptr};
+    sensor::Sensor *powertube_temperature_protection_recovery_sensor_{nullptr};
+    sensor::Sensor *temperature_sensor_temperature_protection_sensor_{nullptr};
+    sensor::Sensor *temperature_sensor_temperature_recovery_sensor_{nullptr};
+    sensor::Sensor *temperature_sensor_temperature_difference_protection_sensor_{nullptr};
+    sensor::Sensor *charging_high_temperature_protection_sensor_{nullptr};
+    sensor::Sensor *discharging_high_temperature_protection_sensor_{nullptr};
+    sensor::Sensor *charging_low_temperature_protection_sensor_{nullptr};
+    sensor::Sensor *charging_low_temperature_recovery_sensor_{nullptr};
+    sensor::Sensor *discharging_low_temperature_protection_sensor_{nullptr};
+    sensor::Sensor *discharging_low_temperature_recovery_sensor_{nullptr};
+    sensor::Sensor *battery_capacity_total_setting_sensor_{nullptr};
+    sensor::Sensor *battery_soh_valuation_sensor_{nullptr};
 
-    sensor::Sensor *charging_sensor_;
-    sensor::Sensor *discharging_sensor_;
-    sensor::Sensor *current_calibration_sensor_;
-    sensor::Sensor *device_address_sensor_;
-    sensor::Sensor *sleep_wait_time_sensor_;
-    sensor::Sensor *alarm_low_volume_sensor_;
-    sensor::Sensor *password_sensor_;
-    sensor::Sensor *manufacturing_date_sensor_;
-    sensor::Sensor *battery_total_runtime_sensor_;
-    sensor::Sensor *start_current_calibration_sensor_;
-    sensor::Sensor *actual_battery_capacity_sensor_;
-    sensor::Sensor *protocol_version_sensor_;
+    sensor::Sensor *charging_sensor_{nullptr};
+    sensor::Sensor *discharging_sensor_{nullptr};
+    sensor::Sensor *current_calibration_sensor_{nullptr};
+    sensor::Sensor *device_address_sensor_{nullptr};
+    sensor::Sensor *sleep_wait_time_sensor_{nullptr};
+    sensor::Sensor *alarm_low_volume_sensor_{nullptr};
+    sensor::Sensor *password_sensor_{nullptr};
+    sensor::Sensor *manufacturing_date_sensor_{nullptr};
+    sensor::Sensor *battery_total_runtime_sensor_{nullptr};
+    sensor::Sensor *start_current_calibration_sensor_{nullptr};
+    sensor::Sensor *actual_battery_capacity_sensor_{nullptr};
+    sensor::Sensor *protocol_version_sensor_{nullptr};
 
-    sensor::Sensor *battery_capacity_state_of_charge_sensor_;
-    sensor::Sensor *heating_current_sensor_;
-    sensor::Sensor *balancing_current_sensor_;
-    sensor::Sensor *uart1_protocol_number_sensor_;
-    sensor::Sensor *uart2_protocol_number_sensor_;  
+    sensor::Sensor *battery_capacity_state_of_charge_sensor_{nullptr};
+    sensor::Sensor *heating_current_sensor_{nullptr};
+    sensor::Sensor *balancing_current_sensor_{nullptr};
+    sensor::Sensor *uart1_protocol_number_sensor_{nullptr};
+    sensor::Sensor *uart2_protocol_number_sensor_{nullptr};  
 
 
 
 
     
-    JkRS485BmsNumber *cell_smart_sleep_voltage_number_;
-    JkRS485BmsNumber *cell_undervoltage_protection_number_;  
-    JkRS485BmsNumber *cell_undervoltage_protection_recovery_number_;    
-    JkRS485BmsNumber *cell_overvoltage_protection_number_;  
-    JkRS485BmsNumber *cell_overvoltage_protection_recovery_number_; 
-    JkRS485BmsNumber *cell_balancing_trigger_voltage_number_; 
-    JkRS485BmsNumber *cell_soc100_voltage_number_;
-    JkRS485BmsNumber *cell_soc0_voltage_number_; 
-    JkRS485BmsNumber *cell_request_charge_voltage_number_; 
-    JkRS485BmsNumber *cell_request_float_voltage_number_; 
-    JkRS485BmsNumber *cell_power_off_voltage_number_;
-    JkRS485BmsNumber *cell_balancing_starting_voltage_number_;
-    JkRS485BmsNumber *max_charging_current_number_;    
-    JkRS485BmsNumber *charging_overcurrent_protection_delay_number_;  
-    JkRS485BmsNumber *charging_overcurrent_protection_recovery_delay_number_;  
-    JkRS485BmsNumber *max_discharging_current_number_;    
-    JkRS485BmsNumber *discharging_overcurrent_protection_delay_number_;  
-    JkRS485BmsNumber *discharging_overcurrent_protection_recovery_delay_number_;  
-    JkRS485BmsNumber *short_circuit_protection_delay_number_;     
-    JkRS485BmsNumber *short_circuit_protection_recovery_delay_number_; 
-    JkRS485BmsNumber *max_balancing_current_number_; 
+    JkRS485BmsNumber *cell_smart_sleep_voltage_number_{nullptr};
+    JkRS485BmsNumber *cell_undervoltage_protection_number_{nullptr};  
+    JkRS485BmsNumber *cell_undervoltage_protection_recovery_number_{nullptr};    
+    JkRS485BmsNumber *cell_overvoltage_protection_number_{nullptr};  
+    JkRS485BmsNumber *cell_overvoltage_protection_recovery_number_{nullptr}; 
+    JkRS485BmsNumber *cell_balancing_trigger_voltage_number_{nullptr}; 
+    JkRS485BmsNumber *cell_soc100_voltage_number_{nullptr};
+    JkRS485BmsNumber *cell_soc0_voltage_number_{nullptr}; 
+    JkRS485BmsNumber *cell_request_charge_voltage_number_{nullptr}; 
+    JkRS485BmsNumber *cell_request_float_voltage_number_{nullptr}; 
+    JkRS485BmsNumber *cell_power_off_voltage_number_{nullptr};
+    JkRS485BmsNumber *cell_balancing_starting_voltage_number_{nullptr};
+    JkRS485BmsNumber *max_charging_current_number_{nullptr};    
+    JkRS485BmsNumber *charging_overcurrent_protection_delay_number_{nullptr};  
+    JkRS485BmsNumber *charging_overcurrent_protection_recovery_delay_number_{nullptr};  
+    JkRS485BmsNumber *max_discharging_current_number_{nullptr};    
+    JkRS485BmsNumber *discharging_overcurrent_protection_delay_number_{nullptr};  
+    JkRS485BmsNumber *discharging_overcurrent_protection_recovery_delay_number_{nullptr};  
+    JkRS485BmsNumber *short_circuit_protection_delay_number_{nullptr};     
+    JkRS485BmsNumber *short_circuit_protection_recovery_delay_number_{nullptr}; 
+    JkRS485BmsNumber *max_balancing_current_number_{nullptr}; 
 
-    JkRS485BmsNumber *charging_overtemperature_protection_number_; 
-    JkRS485BmsNumber *charging_overtemperature_protection_recovery_number_; 
-    JkRS485BmsNumber *discharging_overtemperature_protection_number_; 
-    JkRS485BmsNumber *discharging_overtemperature_protection_recovery_number_; 
-    JkRS485BmsNumber *charging_lowtemperature_protection_number_; 
-    JkRS485BmsNumber *charging_lowtemperature_protection_recovery_number_; 
-    JkRS485BmsNumber *mos_overtemperature_protection_number_; 
-    JkRS485BmsNumber *mos_overtemperature_protection_recovery_number_;
+    JkRS485BmsNumber *charging_overtemperature_protection_number_{nullptr}; 
+    JkRS485BmsNumber *charging_overtemperature_protection_recovery_number_{nullptr}; 
+    JkRS485BmsNumber *discharging_overtemperature_protection_number_{nullptr}; 
+    JkRS485BmsNumber *discharging_overtemperature_protection_recovery_number_{nullptr}; 
+    JkRS485BmsNumber *charging_lowtemperature_protection_number_{nullptr}; 
+    JkRS485BmsNumber *charging_lowtemperature_protection_recovery_number_{nullptr}; 
+    JkRS485BmsNumber *mos_overtemperature_protection_number_{nullptr}; 
+    JkRS485BmsNumber *mos_overtemperature_protection_recovery_number_{nullptr};
 
-    JkRS485BmsNumber *cell_count_settings_number_;
-    JkRS485BmsNumber *battery_capacity_total_settings_number_;
-    JkRS485BmsNumber *precharging_time_from_discharge_number_;
+    JkRS485BmsNumber *cell_count_settings_number_{nullptr};
+    JkRS485BmsNumber *battery_capacity_total_settings_number_{nullptr};
+    JkRS485BmsNumber *precharging_time_from_discharge_number_{nullptr};
 
-    JkRS485BmsNumber *cell_request_charge_voltage_time_number_;
-    JkRS485BmsNumber *cell_request_float_voltage_time_number_;
+    JkRS485BmsNumber *cell_request_charge_voltage_time_number_{nullptr};
+    JkRS485BmsNumber *cell_request_float_voltage_time_number_{nullptr};
 
     
 

@@ -88,7 +88,10 @@ ota:
 api:
 
 logger:
-  level: DEBUG #VERBOSE #DEBUG #INFO #VERY_VERBOSE #VERBOSE #DEBUG #INFO #DEBUG
+  # NOTE: keep this at INFO (or higher) in a multi-BMS RS485 setup. DEBUG-level
+  # UART logging adds enough delay to desync the master/slave polling and
+  # slave devices silently stop being read - see issue #55.
+  level: INFO #DEBUG #VERBOSE #INFO #VERY_VERBOSE #VERBOSE #DEBUG #INFO #DEBUG
   tx_buffer_size: 2048
 
 # If you use Home Assistant please remove this `mqtt` section and uncomment the `api` component!
@@ -696,7 +699,7 @@ sensor:
             id: uptime_human
             state: !lambda |-
               char buf[10];
-              int uptime_sec = round(id(uptime_sensor).raw_state);
+              int uptime_sec = round(id(uptime_sensor).get_raw_state());
               int days = (int)(uptime_sec / 86400);
               int hours = (int)((uptime_sec % 86400) / 3600);
               int minutes = (int)((uptime_sec % 3600) / 60);
@@ -2997,7 +3000,6 @@ light:
     rgb_order: GRB
     pin: 48
     num_leds: 1
-    rmt_channel: 0
     chipset: ws2812
     entity_category: config
     internal: true

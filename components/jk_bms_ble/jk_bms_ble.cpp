@@ -1,10 +1,31 @@
 #include "jk_bms_ble.h"
+#include "jk_alarms.h"
 #include "esphome/core/log.h"
 
 #ifdef USE_ESP32
 
 namespace esphome {
 namespace jk_bms_ble {
+
+namespace {
+// ESPHome 2026.11 removed the std::string-returning format_hex_pretty(). This
+// local helper keeps the same output ("AA.BB.CC (N)") on every ESPHome version.
+std::string jk_hex_dump(const uint8_t *data, size_t length) {
+  static const char HEX_CHARS[] = "0123456789ABCDEF";
+  if (data == nullptr || length == 0)
+    return "";
+  std::string out;
+  out.reserve(length * 3 + 8);
+  for (size_t i = 0; i < length; i++) {
+    if (i > 0)
+      out += '.';
+    out += HEX_CHARS[(data[i] >> 4) & 0x0F];
+    out += HEX_CHARS[data[i] & 0x0F];
+  }
+  out += " (" + std::to_string(length) + ")";
+  return out;
+}
+}  // namespace
 
 static const char *const TAG = "jk_bms_ble";
 
@@ -163,7 +184,7 @@ void JkBmsBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gat
       auto *chr = this->parent_->get_characteristic(JK_BMS_SERVICE_UUID, JK_BMS_CHARACTERISTIC_UUID);
       if (chr == nullptr) {
         ESP_LOGE(TAG, "[%s] No control service found at device, not an JK BMS..?",
-                 this->parent_->address_str().c_str());
+                 this->parent_->address_str());
         break;
       }
 
@@ -236,7 +257,7 @@ void JkBmsBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gat
         break;
 
       ESP_LOGVV(TAG, "Notification received: %s",
-                format_hex_pretty(param->notify.value, param->notify.value_len).c_str());
+                jk_hex_dump(param->notify.value, param->notify.value_len).c_str());
 
       this->assemble(param->notify.value, param->notify.value_len);
 
@@ -250,7 +271,7 @@ void JkBmsBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gat
 void JkBmsBle::update() {
   this->track_online_status_();
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
-    ESP_LOGW(TAG, "[%s] Not connected", this->parent_->address_str().c_str());
+    ESP_LOGW(TAG, "[%s] Not connected", this->parent_->address_str());
     return;
   }
  
@@ -352,8 +373,8 @@ void JkBmsBle::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   }
 
   ESP_LOGI(TAG, "Cell info frame (version %d, %d bytes) received", frame_version, data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 150).c_str());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 150, data.size() - 150).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 150).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 150, data.size() - 150).c_str());
 
   // 6 example responses (128+128+44 = 300 bytes per frame)
   //
@@ -577,9 +598,12 @@ void JkBmsBle::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
         // UnusedBit30
         // UnusedBit31
   if (frame_version == FRAME_VERSION_JK02_32S) {
+    // The number keeps its order and its 16 bits, existing automations use it. The text has all of them.
     uint16_t raw_errors_bitmask = (uint16_t(data[134 + offset]) << 8) | (uint16_t(data[134 + 1 + offset]) << 0);
     this->publish_state_(this->errors_bitmask_sensor_, (float) raw_errors_bitmask);
-    this->publish_state_(this->errors_text_sensor_, this->error_bits_to_string_(raw_errors_bitmask));
+    const uint32_t alarms = uint32_t(data[134 + offset]) | (uint32_t(data[135 + offset]) << 8) |
+                            (uint32_t(data[136 + offset]) << 16) | (uint32_t(data[137 + offset]) << 24);
+    this->publish_state_(this->errors_text_sensor_, jk_alarms::alarms_to_string(alarms));
 
 
 
@@ -780,8 +804,8 @@ void JkBmsBle::decode_jk04_cell_info_(const std::vector<uint8_t> &data) {
   this->last_cell_info_ = now;
 
   ESP_LOGI(TAG, "Cell info frame (%d bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 150).c_str());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 150, data.size() - 150).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 150).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 150, data.size() - 150).c_str());
 
   // 0x55 0xAA 0xEB 0x90 0x02 0x4B 0xC0 0x61 0x56 0x40 0x1F 0xAA 0x56 0x40 0xFF 0x91 0x56 0x40 0xFF 0x91 0x56 0x40 0x1F
   // 0xAA 0x56 0x40 0xFF 0x91 0x56 0x40 0xFF 0x91 0x56 0x40 0xFF 0x91 0x56 0x40 0x1F 0xAA 0x56 0x40 0xFF 0x91 0x56 0x40
@@ -963,8 +987,8 @@ void JkBmsBle::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   };
 
   ESP_LOGI(TAG, "Settings frame (%d bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 160).c_str());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 160, data.size() - 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 160, data.size() - 160).c_str());
 
   // JK02_24S response example:
   //
@@ -1197,8 +1221,8 @@ void JkBmsBle::decode_jk04_settings_(const std::vector<uint8_t> &data) {
   };
 
   ESP_LOGI(TAG, "Settings frame (%d bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 160).c_str());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 160, data.size() - 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 160, data.size() - 160).c_str());
 
   // JK04 (JK-B2A16S v3) response example:
   //
@@ -1289,8 +1313,8 @@ void JkBmsBle::decode_device_info_(const std::vector<uint8_t> &data) {
   };
 
   ESP_LOGI(TAG, "Device info frame (%d bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 160).c_str());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 160, data.size() - 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 160, data.size() - 160).c_str());
 
   // JK04 (JK-B2A16S v3) response example:
   //
@@ -1402,13 +1426,13 @@ bool JkBmsBle::write_register(uint8_t address, uint32_t value, uint8_t length) {
   frame[18] = 0x00;
   frame[19] = crc(frame, sizeof(frame) - 1);
 
-  ESP_LOGD(TAG, "Write register: %s", format_hex_pretty(frame, sizeof(frame)).c_str());
+  ESP_LOGD(TAG, "Write register: %s", jk_hex_dump(frame, sizeof(frame)).c_str());
   auto status =
       esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->char_handle_,
                                sizeof(frame), frame, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
 
   if (status) {
-    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", this->parent_->address_str().c_str(), status);
+    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", this->parent_->address_str(), status);
   }
 
   return (status == 0);

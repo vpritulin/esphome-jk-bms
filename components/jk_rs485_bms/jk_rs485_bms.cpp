@@ -1,18 +1,37 @@
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <string>
 #include "jk_rs485_bms.h"
+#include "jk_alarms.h"
+#include "esphome/core/time.h"
 
+namespace esphome {
+namespace jk_rs485_bms {
 
-//std::string uint32_to_binary(uint32_t value) {
-//    std::string binary_representation(32, '0');
-//    for (int i = 31; i >= 0; --i) {
-//        if (value & (1 << i)) {
-//            binary_representation[31 - i] = '1';
-//        }
-//    }
-//    return binary_representation;
-//}
+namespace {
+// ESPHome 2026.11 removed the std::string-returning format_hex_pretty(). This
+// local helper keeps the same output ("AA.BB.CC (N)") on every ESPHome version.
+std::string jk_hex_dump(const uint8_t *data, size_t length) {
+  static const char HEX_CHARS[] = "0123456789ABCDEF";
+  if (data == nullptr || length == 0)
+    return "";
+  std::string out;
+  out.reserve(length * 3 + 8);
+  for (size_t i = 0; i < length; i++) {
+    if (i > 0)
+      out += '.';
+    out += HEX_CHARS[(data[i] >> 4) & 0x0F];
+    out += HEX_CHARS[data[i] & 0x0F];
+  }
+  out += " (" + std::to_string(length) + ")";
+  return out;
+}
+}  // namespace
+
 
 float uint32_to_float(const uint8_t* byteArray) {
-
     // Combina los bytes en un uint32_t, asumiendo formato little-endian
     uint32_t uintValue = (static_cast<uint32_t>(byteArray[0]) << 0) |
                          (static_cast<uint32_t>(byteArray[1]) << 8) |
@@ -57,220 +76,14 @@ float int16_to_float(const uint8_t *byteArray) {
 }
 
 
-namespace esphome {
-namespace jk_rs485_bms {
-
-
-void JkRS485Bms::JkRS485Bms_init(void) {
-    this->precharging_switch_ = new JkRS485BmsSwitch(false);
-    this->charging_switch_ = new JkRS485BmsSwitch(false);
-    this->discharging_switch_ = new JkRS485BmsSwitch(false);
-    this->balancer_switch_ = new JkRS485BmsSwitch(false);
-    this->emergency_switch_ = new JkRS485BmsSwitch(false);
-    this->heating_switch_ = new JkRS485BmsSwitch(false);
-    this->charging_float_mode_switch_ = new JkRS485BmsSwitch(false);
-    this->disable_temperature_sensors_switch_ = new JkRS485BmsSwitch(false);
-    this->display_always_on_switch_ = new JkRS485BmsSwitch(false);
-    this->smart_sleep_on_switch_ = new JkRS485BmsSwitch(false);
-    this->timed_stored_data_switch_ = new JkRS485BmsSwitch(false);
-    this->disable_pcl_module_switch_ = new JkRS485BmsSwitch(false);
-    this->gps_heartbeat_switch_ = new JkRS485BmsSwitch(false);
-    this->port_selection_switch_ = new JkRS485BmsSwitch(false);
-    this->special_charger_switch_ = new JkRS485BmsSwitch(false);
-
-/*  this->battery_type_text_sensor_ = new text_sensor::TextSensor();
-    this->password_text_sensor_ = new text_sensor::TextSensor();
-    this->info_device_serial_number_text_sensor_ = new text_sensor::TextSensor();
-    this->device_type_text_sensor_ = new text_sensor::TextSensor();
-    this->software_version_text_sensor_ = new text_sensor::TextSensor();
-    this->manufacturer_text_sensor_ = new text_sensor::TextSensor();
-    this->network_nodes_available_text_sensor_ = new text_sensor::TextSensor();
-    this->errors_text_sensor_ = new text_sensor::TextSensor();
-    this->operation_status_text_sensor_ = new text_sensor::TextSensor();
-    this->total_runtime_formatted_text_sensor_ = new text_sensor::TextSensor();
-    this->info_vendorid_text_sensor_ = new text_sensor::TextSensor();
-    this->info_hardware_version_text_sensor_ = new text_sensor::TextSensor();
-    this->info_software_version_text_sensor_ = new text_sensor::TextSensor();
-    this->info_device_name_text_sensor_ = new text_sensor::TextSensor();
-    this->info_device_password_text_sensor_ = new text_sensor::TextSensor();
-    this->info_device_setup_passcode_text_sensor_ = new text_sensor::TextSensor();
-
-    this->balancing_switch_binary_sensor_= new binary_sensor::BinarySensor();
-    this->precharging_switch_binary_sensor_= new binary_sensor::BinarySensor();
-    this->charging_switch_binary_sensor_= new binary_sensor::BinarySensor();
-    this->discharging_switch_binary_sensor_= new binary_sensor::BinarySensor();
-    this->dedicated_charger_switch_binary_sensor_= new binary_sensor::BinarySensor();
-*/
-    this->status_online_binary_sensor_= new binary_sensor::BinarySensor();
-    this->status_balancing_binary_sensor_= new binary_sensor::BinarySensor();
-    this->status_precharging_binary_sensor_= new binary_sensor::BinarySensor();  
-    this->status_charging_binary_sensor_= new binary_sensor::BinarySensor();
-    this->status_discharging_binary_sensor_= new binary_sensor::BinarySensor();
-    this->status_heating_binary_sensor_= new binary_sensor::BinarySensor();
-
-    this->alarm_wireres_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_mosotp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_cellquantity_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_cursensorerr_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_cellovp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_batovp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_chocp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_chscp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_chotp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_chutp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_cpuauxcommuerr_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_celluvp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_batuvp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_dchocp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_dchscp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_dchotp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_chargemos_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_dischargemos_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_gpsdisconneted_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_modifypwdintime_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_dischargeonfailed_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_batteryovertemp_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_temperaturesensoranomaly_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_plcmoduleanomaly_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_mostempsensorabsent_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_battempsensor1absent_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_battempsensor2absent_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_battempsensor3absent_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_battempsensor4absent_binary_sensor_= new binary_sensor::BinarySensor();
-    this->alarm_battempsensor5absent_binary_sensor_= new binary_sensor::BinarySensor();    
-
-    this->battery_total_alarms_count_sensor_= new sensor::Sensor();
-    this->battery_total_alarms_active_sensor_= new sensor::Sensor();
-    this->smart_sleep_time_sensor_= new sensor::Sensor();
-    this->emergency_time_countdown_sensor_= new sensor::Sensor();
-  
-
-    this->balancing_direction_sensor_= new sensor::Sensor(); 
-    this->max_discharging_current_sensor_= new sensor::Sensor();
-    this->scp_recovery_time_number_= new sensor::Sensor();    
-    this->total_battery_capacity_number_= new sensor::Sensor();  
-
-    this->discharging_overcurrent_protection_release_time_sensor_= new sensor::Sensor();
-    this->discharging_short_circuit_protection_release_time_sensor_= new sensor::Sensor();
-    this->charging_overcurrent_protection_release_time_sensor_= new sensor::Sensor();
-    this->charging_short_circuit_protection_release_time_sensor_= new sensor::Sensor();
-    this->cell_undervoltage_protection_release_time_sensor_= new sensor::Sensor();
-    this->cell_overvoltage_protection_release_time_sensor_= new sensor::Sensor();
-
-    this->cell_count_real_sensor_= new sensor::Sensor();
-    this->cell_voltage_min_sensor_= new sensor::Sensor();
-    this->cell_voltage_max_sensor_= new sensor::Sensor();
-    this->cell_resistance_min_sensor_= new sensor::Sensor();
-    this->cell_resistance_max_sensor_= new sensor::Sensor();  
-    this->cell_voltage_min_cell_number_sensor_= new sensor::Sensor();
-    this->cell_voltage_max_cell_number_sensor_= new sensor::Sensor();
-    this->cell_resistance_min_cell_number_sensor_= new sensor::Sensor();
-    this->cell_resistance_max_cell_number_sensor_= new sensor::Sensor();  
-    this->cell_delta_voltage_sensor_= new sensor::Sensor();
-    this->cell_average_voltage_sensor_= new sensor::Sensor();
-    this->temperature_powertube_sensor_= new sensor::Sensor();
-    this->temperature_sensor_1_sensor_= new sensor::Sensor();
-    this->temperature_sensor_2_sensor_= new sensor::Sensor();
-    this->battery_voltage_sensor_= new sensor::Sensor();
-    this->battery_current_sensor_= new sensor::Sensor();
-    this->battery_power_sensor_= new sensor::Sensor();
-    this->battery_power_charging_sensor_= new sensor::Sensor();
-    this->battery_power_discharging_sensor_= new sensor::Sensor();
-    this->battery_capacity_remaining_sensor_= new sensor::Sensor();
-    this->battery_capacity_remaining_derived_sensor_= new sensor::Sensor();
-    this->temperature_sensors_sensor_= new sensor::Sensor();
-    this->charging_cycles_sensor_= new sensor::Sensor();
-    this->battery_capacity_total_charging_cycle_sensor_= new sensor::Sensor();
-    this->battery_strings_sensor_= new sensor::Sensor();
-    this->errors_bitmask_sensor_= new sensor::Sensor();
-    this->operation_mode_bitmask_sensor_= new sensor::Sensor();
-    this->cell_voltage_overvoltage_delay_sensor_= new sensor::Sensor();
-    this->cell_voltage_undervoltage_delay_sensor_= new sensor::Sensor();
-    this->cell_pressure_difference_protection_sensor_= new sensor::Sensor();
-    this->discharging_overcurrent_protection_sensor_= new sensor::Sensor();
-    this->discharging_overcurrent_delay_sensor_= new sensor::Sensor();
-    this->charging_overcurrent_protection_sensor_= new sensor::Sensor();
-    this->charging_overcurrent_delay_sensor_= new sensor::Sensor();
-    this->balancing_opening_pressure_difference_sensor_= new sensor::Sensor();
-    this->powertube_temperature_protection_sensor_= new sensor::Sensor();
-    this->powertube_temperature_protection_recovery_sensor_= new sensor::Sensor();
-    this->temperature_sensor_temperature_protection_sensor_= new sensor::Sensor();
-    this->temperature_sensor_temperature_recovery_sensor_= new sensor::Sensor();
-    this->temperature_sensor_temperature_difference_protection_sensor_= new sensor::Sensor();
-
-    this->battery_soh_valuation_sensor_= new sensor::Sensor();
-
-   /*this->charging_sensor_= new sensor::Sensor();
-    this->discharging_sensor_= new sensor::Sensor();
-    this->current_calibration_sensor_= new sensor::Sensor();
-    this->device_address_sensor_= new sensor::Sensor();
-    this->sleep_wait_time_sensor_= new sensor::Sensor();
-    this->alarm_low_volume_sensor_= new sensor::Sensor();
-    this->password_sensor_= new sensor::Sensor();
-    this->manufacturing_date_sensor_= new sensor::Sensor();*/
-    this->battery_total_runtime_sensor_= new sensor::Sensor();
-    /*this->start_current_calibration_sensor_= new sensor::Sensor();
-    this->actual_battery_capacity_sensor_= new sensor::Sensor();
-    this->protocol_version_sensor_= new sensor::Sensor();*/
-
-    this->battery_capacity_state_of_charge_sensor_= new sensor::Sensor();
-    this->heating_current_sensor_= new sensor::Sensor();
-    this->balancing_current_sensor_= new sensor::Sensor();
-    this->uart1_protocol_number_sensor_= new sensor::Sensor();
-    this->uart2_protocol_number_sensor_= new sensor::Sensor();  
-
-
-    this->cell_smart_sleep_voltage_number_  = new JkRS485BmsNumber();
-    this->cell_undervoltage_protection_number_ = new JkRS485BmsNumber();
-    this->cell_undervoltage_protection_recovery_number_ = new JkRS485BmsNumber();
-    this->cell_overvoltage_protection_number_ = new JkRS485BmsNumber();
-    this->cell_overvoltage_protection_recovery_number_ = new JkRS485BmsNumber();   
-    this->cell_balancing_trigger_voltage_number_ = new JkRS485BmsNumber();   
-    this->cell_soc100_voltage_number_ = new JkRS485BmsNumber();   
-    this->cell_soc0_voltage_number_ = new JkRS485BmsNumber();  
-    this->cell_request_charge_voltage_number_ = new JkRS485BmsNumber();   
-    this->cell_request_float_voltage_number_ = new JkRS485BmsNumber();  
-    this->cell_power_off_voltage_number_ = new JkRS485BmsNumber();  
-    this->cell_balancing_starting_voltage_number_ = new JkRS485BmsNumber(); 
-    this->max_charging_current_number_ = new JkRS485BmsNumber();  
-    this->charging_overcurrent_protection_delay_number_ = new JkRS485BmsNumber();
-    this->charging_overcurrent_protection_recovery_delay_number_ = new JkRS485BmsNumber();
-    this->max_discharging_current_number_ = new JkRS485BmsNumber();  
-    this->discharging_overcurrent_protection_delay_number_ = new JkRS485BmsNumber();
-    this->discharging_overcurrent_protection_recovery_delay_number_ = new JkRS485BmsNumber();    
-    this->short_circuit_protection_delay_number_ = new JkRS485BmsNumber(); 
-    this->short_circuit_protection_recovery_delay_number_ = new JkRS485BmsNumber(); 
-    this->max_balancing_current_number_ = new JkRS485BmsNumber(); 
-    this->charging_overtemperature_protection_number_ = new JkRS485BmsNumber(); 
-    this->charging_overtemperature_protection_recovery_number_ = new JkRS485BmsNumber(); 
-    this->discharging_overtemperature_protection_number_ = new JkRS485BmsNumber(); 
-    this->discharging_overtemperature_protection_recovery_number_ = new JkRS485BmsNumber(); 
-    this->charging_lowtemperature_protection_number_ = new JkRS485BmsNumber(); 
-    this->charging_lowtemperature_protection_recovery_number_ = new JkRS485BmsNumber(); 
-    this->mos_overtemperature_protection_number_ = new JkRS485BmsNumber(); 
-    this->mos_overtemperature_protection_recovery_number_ = new JkRS485BmsNumber();   
-    this->cell_count_settings_number_ = new JkRS485BmsNumber();   
-    this->battery_capacity_total_settings_number_ = new JkRS485BmsNumber();   
-    this->precharging_time_from_discharge_number_ = new JkRS485BmsNumber();   
-    this->cell_request_charge_voltage_time_number_ = new JkRS485BmsNumber();   
-    this->cell_request_float_voltage_time_number_ = new JkRS485BmsNumber();   
-    
-
-    for (uint8_t i = 0; i < 32; ++i) {
-        cells_[i].cell_voltage_sensor_ = new sensor::Sensor();
-        cells_[i].cell_resistance_sensor_ = new sensor::Sensor();
-        //cells_[i].cell_voltage3_sensor_ = new sensor::Sensor();
-    }
-    
-    for (uint8_t i = 0; i < 32; ++i) {
-        cells_[i].cell_voltage_sensor_ = nullptr;
-        cells_[i].cell_resistance_sensor_ = nullptr;
-    }
-    
-    
-     
-}  
-
+// (JkRS485Bms::JkRS485Bms_init(void) was removed here: dead code, never
+// called from anywhere. It unconditionally `new`'d a full set of
+// switch/number/sensor objects for every possible entity, leaking whatever
+// the Python codegen had already `set_...()`'d (no matching `delete`), and
+// would have silently defeated the nullptr-means-"not configured in YAML"
+// convention the rest of this file relies on - see the null checks in
+// trigger_bms2sniffer_switch16_event/number16_event and
+// cell_count_settings_number_ usage.)
 
 void JkRS485Bms::set_disable_pcl_module_switch(JkRS485BmsSwitch *disable_pcl_module_switch) {this->disable_pcl_module_switch_ = disable_pcl_module_switch;}
 void JkRS485Bms::set_precharging_switch(JkRS485BmsSwitch *precharging_switch) { this->precharging_switch_ = precharging_switch; }
@@ -331,6 +144,16 @@ void JkRS485Bms::set_cell_request_float_voltage_time_number(JkRS485BmsNumber *ce
 
 static const char *const TAG = "jk_rs485_bms";
 
+// Limits of a readable cell info frame, far beyond any real pack (32 cells)
+// The flash wears out with the writes: four a day are nothing for it
+static const uint32_t CELL_EXTRA_RESISTANCE_SAVE_MS = 6 * 3600 * 1000;
+
+static const float MAX_PLAUSIBLE_BATTERY_VOLTAGE = 200.0f;
+static const float MAX_PLAUSIBLE_CURRENT = 2000.0f;
+// "GPS disconneted" and "Modify PWD. in time" say nothing about the battery
+static const uint32_t ALARMS_NOT_RECORDED = 1u << 18 | 1u << 19;
+static const float MAX_PLAUSIBLE_CELL_VOLTAGE = 6.0f;
+
 static const uint8_t MAX_NO_RESPONSE_COUNT = 10;
 
 static const uint8_t FUNCTION_READ_ALL = 0x06;
@@ -339,34 +162,6 @@ static const uint8_t FUNCTION_WRITE_REGISTER = 0x02;
 static const uint8_t FRAME_VERSION_JK04 = 0x01;
 static const uint8_t FRAME_VERSION_JK02_24S = 0x02;
 static const uint8_t FRAME_VERSION_JK02_32S = 0x03;
-
-static const uint8_t ERRORS_SIZE = 24;
-static const char *const ERRORS[ERRORS_SIZE] = {
-    "Wire resistance",                   // Bit 0
-    "MOS OTP",                           // Bit 1
-    "Cell quantity",                     // Bit 2
-    "Current sensor error",              // Bit 3
-    "Cell OVP",                          // Bit 4
-    "Battery OVP",                       // Bit 5
-    "Charge OCP",                        // Bit 6
-    "Charge SCP",                        // Bit 7
-    "Charge OTP",                        // Bit 8
-    "Charge UTP",                        // Bit 9
-    "CPU aux comm error",                // Bit 10
-    "Cell UVP",                          // Bit 11
-    "Battery UVP",                       // Bit 12
-    "Discharge OCP",                     // Bit 13
-    "Discharge SCP",                     // Bit 14
-    "Discharge OTP",                     // Bit 15
-    "Charge MOS",                        // Bit 16
-    "Discharge MOS",                     // Bit 17
-    "GPS disconneted",                   // Bit 18
-    "Modify PWD. in time",               // Bit 19
-    "Discharge On Failed",               // Bit 20
-    "Battery Over Temp Alarm",           // Bit 21
-    "Temperature sensor anomaly",        // Bit 22
-    "PLCModule anomaly",                 // Bit 23
-};
 
 static const uint8_t OPERATION_MODES_SIZE = 4;
 static const char *const OPERATION_MODES[OPERATION_MODES_SIZE] = {
@@ -447,97 +242,145 @@ void JkRS485Bms::trigger_bms2sniffer_switch_or_number_int32_event(std::uint16_t 
     }
 }*/
 
-void JkRS485Bms::trigger_bms2sniffer_switch16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame){
-    ESP_LOGD(TAG, "Entering trigger_bms2sniffer_switch16_event");
-
-    // Verificación de `this`
-    if (this == nullptr) {
-        ESP_LOGE(TAG, "switch THIS (this->) is null");
-        return;
-    }
-
-    uint16_t value_to_send=0;
-
-    if (
-      (this->heating_switch_->is_ready()) &&
-      (this->disable_temperature_sensors_switch_->is_ready()) &&
-      (this->gps_heartbeat_switch_->is_ready()) &&
-      (this->port_selection_switch_->is_ready()) &&
-      (this->display_always_on_switch_->is_ready()) &&
-      (this->special_charger_switch_->is_ready()) &&
-      (this->smart_sleep_on_switch_->is_ready()) &&
-      (this->disable_pcl_module_switch_->is_ready()) &&
-      (this->timed_stored_data_switch_->is_ready()) &&
-      (this->charging_float_mode_switch_->is_ready()) 
-    ) {
-      value_to_send = this->charging_float_mode_switch_->state;
-      value_to_send = (value_to_send << 1) | this->timed_stored_data_switch_->state;
-      value_to_send = (value_to_send << 1) | this->disable_pcl_module_switch_->state;
-      value_to_send = (value_to_send << 1) | this->smart_sleep_on_switch_->state;
-      value_to_send = (value_to_send << 1) | this->special_charger_switch_->state;
-      value_to_send = (value_to_send << 1) | this->display_always_on_switch_->state;
-      value_to_send = (value_to_send << 1) | this->port_selection_switch_->state;
-      value_to_send = (value_to_send << 1) | this->gps_heartbeat_switch_->state;
-      value_to_send = (value_to_send << 1) | this->disable_temperature_sensors_switch_->state;
-      value_to_send = (value_to_send << 1) | this->heating_switch_->state;
-
-      // Log final
-      //char binary_str[65]; // 64 bits + 1 for null terminator
-      //uint64_to_binary_str(value_to_send, binary_str, sizeof(binary_str));
-
-      ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X", this->address_, register_address);
-      this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame, register_address, value_to_send);
-    } else {
-      ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X (NOT READY ALL SWITCHES)", this->address_, register_address);
-    }
-
-
-
-
-
+bool JkRS485Bms::accepts_write(std::uint16_t register_address, std::uint8_t third_element_of_frame) {
+  if (this->parent_ == nullptr)
+    return false;
+  if (this->settings_ok_ && this->parent_->is_node_available(this->address_))
+    return true;
+  this->parent_->write_failed(this->address_, third_element_of_frame, register_address, "BMS not connected");
+  return false;
 }
 
-
-
-void JkRS485Bms::trigger_bms2sniffer_number16_event(std::uint16_t register_address,std::uint8_t third_element_of_frame){
-    ESP_LOGD(TAG, "Entering trigger_bms2sniffer_number16_event");
-
-    // Verificación de `this`
-    if (this == nullptr) {
-        ESP_LOGE(TAG, "switch THIS (this->) is null");
-        return;
-    }
-
-    uint16_t value_to_send=0;
-
-    if (
-      (this->cell_request_charge_voltage_time_number_ ->is_ready()) &&
-      (this->cell_request_float_voltage_time_number_->is_ready())
-    ) {
-
-      uint8_t high = static_cast<uint8_t>(this->cell_request_charge_voltage_time_number_->state*10);
-      uint8_t low = static_cast<uint8_t>(this->cell_request_float_voltage_time_number_->state*10);
-
-      value_to_send = (static_cast<uint16_t>(high) << 8) | low;      
-      
-      // Log final
-      //char binary_str[65]; // 64 bits + 1 for null terminator
-      //uint64_to_binary_str(value_to_send, binary_str, sizeof(binary_str));
-
-      //ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X", this->address_, register_address);
-      this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame, register_address, value_to_send);
-    } else {
-      ESP_LOGD(TAG, "BMS address %02X switch_register_address [16bit] %02X (NOT READY ALL SWITCHES)", this->address_, register_address);
-    }
-
-
-
-
-
+void JkRS485Bms::write_rejected(uint16_t register_address, uint8_t third_element_of_frame, const char *reason) {
+  if (this->parent_ != nullptr)
+    this->parent_->write_failed(this->address_, third_element_of_frame, register_address, reason);
 }
 
+// Settings that only make sense in one order. In the wrong one the BMS cuts off without a warning,
+// or a protection never ends.
+struct SettingOrder {
+  uint8_t low;
+  uint8_t high;
+  bool can_be_equal;
+  const char *rule;
+};
+static const SettingOrder SETTING_ORDER[] = {
+    {0x28, 0x04, true, "power off voltage above the undervoltage protection"},
+    {0x04, 0x08, false, "undervoltage protection not below its recovery"},
+    {0x04, 0x1C, true, "SOC 0% voltage below the undervoltage protection"},
+    {0x1C, 0x18, false, "SOC 0% voltage not below the SOC 100% voltage"},
+    {0x18, 0x0C, false, "SOC 100% voltage not below the overvoltage protection"},
+    {0x20, 0x0C, false, "request charge voltage not below the overvoltage protection"},
+    {0x24, 0x20, true, "request float voltage above the request charge voltage"},
+    {0x10, 0x0C, false, "overvoltage protection recovery not below the protection"},
+    {0x50, 0x4C, false, "charging overtemperature recovery not below the protection"},
+    {0x58, 0x54, false, "discharging overtemperature recovery not below the protection"},
+    {0x5C, 0x60, false, "charging low temperature protection not below its recovery"},
+    {0x68, 0x64, false, "MOS overtemperature recovery not below the protection"},
+};
 
+bool JkRS485Bms::accepts_setting(uint8_t third_element_of_frame, uint16_t register_address, int32_t value) {
+  if (!this->check_settings_ || !this->settings_ok_ || this->parent_ == nullptr || third_element_of_frame != 0x10)
+    return true;
+  // A write still on its way counts: several settings are usually changed one after another
+  const auto setting = [&](uint8_t address) {
+    int32_t current = this->settings_raw_[address / 4];
+    this->parent_->get_pending_int32(this->address_, 0x10, address, &current);
+    return current;
+  };
+  for (const auto &order : SETTING_ORDER) {
+    if (register_address != order.low && register_address != order.high)
+      continue;
+    const int32_t before = setting(register_address);
+    const int32_t other = setting(register_address == order.low ? order.high : order.low);
+    const bool voltage = order.low < 0x4C;
+    if (voltage && other == 0)
+      continue;  // not used by this BMS
+    const auto excess = [&](int32_t changed) {
+      const int32_t difference = register_address == order.low ? changed - other : other - changed;
+      return difference + (order.can_be_equal ? 0 : 1);
+    };
+    // A BMS that is already wrong can be corrected step by step
+    if (excess(value) > 0 && excess(value) >= excess(before)) {
+      this->write_rejected(register_address, third_element_of_frame, order.rule);
+      return false;
+    }
+  }
+  return true;
+}
 
+// Registers 0x1114 (10 switches) and 0x1504 (2 times) are rewritten as a whole. Start from the
+// value of this BMS and change only the bits in mask. A write still on its way counts as its
+// value: the last settings frame may be older than it.
+bool JkRS485Bms::merge_uint16_(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value,
+                               uint16_t mask, uint16_t *merged) {
+  const bool times = third_element_of_frame == 0x15;
+  if (!(times ? this->device_info_ok_ : this->settings_ok_)) {
+    this->parent_->write_failed(this->address_, third_element_of_frame, register_address, "settings not received yet");
+    return false;
+  }
+  uint16_t current = times ? this->times_register_raw_ : this->switches_register_raw_;
+  this->parent_->get_pending_uint16(this->address_, third_element_of_frame, register_address, &current);
+  *merged = (uint16_t) ((current & ~mask) | (value & mask));
+  if (times) {
+    this->times_register_expected_ = *merged;
+    this->times_expected_ = true;
+  }
+  return true;
+}
+
+void JkRS485Bms::on_broadcast_uint16(uint8_t third_element_of_frame, uint16_t register_address, uint16_t value,
+                                     uint16_t mask) {
+  uint16_t merged;
+  if (this->merge_uint16_(third_element_of_frame, register_address, value, mask, &merged)) {
+    this->parent_->send_command_switch_or_number_to_slave_uint16(this->address_, third_element_of_frame,
+                                                                 register_address, merged);
+  }
+}
+
+void JkRS485Bms::trigger_bms2sniffer_switch16_event(std::uint16_t register_address, std::uint8_t third_element_of_frame,
+                                                    const JkRS485BmsSwitch *changed, bool state) {
+  // Bit order of register 0x1114
+  const JkRS485BmsSwitch *const switches[10] = {
+      this->heating_switch_,                      // bit 0
+      this->disable_temperature_sensors_switch_,  // bit 1
+      this->gps_heartbeat_switch_,                // bit 2
+      this->port_selection_switch_,               // bit 3
+      this->display_always_on_switch_,            // bit 4
+      this->special_charger_switch_,              // bit 5
+      this->smart_sleep_on_switch_,               // bit 6
+      this->disable_pcl_module_switch_,           // bit 7
+      this->timed_stored_data_switch_,            // bit 8
+      this->charging_float_mode_switch_,          // bit 9
+  };
+  uint16_t mask = 0;
+  for (uint8_t bit = 0; bit < 10; bit++) {
+    if (switches[bit] == changed)
+      mask = (uint16_t) (1U << bit);
+  }
+  uint16_t merged;
+  if (mask == 0 ||
+      !this->merge_uint16_(third_element_of_frame, register_address, state ? mask : 0, mask, &merged))
+    return;
+  this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame,
+                                                                  register_address, merged, mask);
+}
+
+void JkRS485Bms::trigger_bms2sniffer_number16_event(std::uint16_t register_address, std::uint8_t third_element_of_frame,
+                                                    const JkRS485BmsNumber *changed, float value) {
+  // High byte = charge time, low byte = float time (0.1 h). Order checked on a real
+  // JK-PB on 2026-08-18: 0x0A19 was read back as 1.0 h / 2.5 h.
+  const bool charge = changed == this->cell_request_charge_voltage_time_number_;
+  if (std::isnan(value) || (!charge && changed != this->cell_request_float_voltage_time_number_))
+    return;
+  const uint16_t tenths = (uint16_t) std::max(0L, std::min(255L, std::lround(value * 10)));
+  uint16_t merged;
+  const uint16_t mask = charge ? 0xFF00 : 0x00FF;
+  if (!this->merge_uint16_(third_element_of_frame, register_address, charge ? tenths << 8 : tenths, mask, &merged))
+    return;
+  this->parent_->handle_bms2sniffer_switch_or_number_uint16_event(this->address_, third_element_of_frame,
+                                                                  register_address, merged, mask);
+}
 
 void JkRS485Bms::on_jk_rs485_sniffer_data(const uint8_t &origin_address, const uint8_t &frame_type,
                                           const std::vector<uint8_t> &data,
@@ -550,6 +393,8 @@ void JkRS485Bms::on_jk_rs485_sniffer_data(const uint8_t &origin_address, const u
   }
 
   if (origin_address == this->address_) {
+    this->last_response_ms_ = millis();
+    this->offline_published_ = false;
 
     ESP_LOGD(TAG, "This BMS address is: %d  and address received %d ==> WORKING (frame type:%d)",
              this->address_, origin_address, frame_type);
@@ -565,7 +410,7 @@ void JkRS485Bms::on_jk_rs485_sniffer_data(const uint8_t &origin_address, const u
         if (this->protocol_version_ == PROTOCOL_VERSION_JK04) {
           // this->decode_jk04_cell_info_(data);
         } else {
-          if (this->cell_count_settings_number_->state>0){
+          if (this->settings_cell_count_ > 0) {
             this->decode_jk02_cell_info_(data);
           } else {
             ESP_LOGI(TAG, "Frame type 0x%02X received from address 0x%02X. But 0x01 frame type must be processed first", frame_type,origin_address);      
@@ -574,25 +419,519 @@ void JkRS485Bms::on_jk_rs485_sniffer_data(const uint8_t &origin_address, const u
         }
         break;
       case 0x03:
-        ESP_LOGI(TAG, "Decoding DEVICE "
-                      "info............................................................................................"
-                      "................................................................");
+        ESP_LOGI(TAG, "Decoding DEVICE info frame");
         this->decode_device_info_(data);
         break;
       default:
         ESP_LOGW(TAG, "Unsupported FRAME TYPE (0x%02X)", frame_type);
-        ESP_LOGD(TAG, "  %s", format_hex_pretty(&data.front(), 150).c_str());
+        ESP_LOGD(TAG, "  %s", jk_hex_dump(&data.front(), 150).c_str());
     }
 
-    if (this->cell_count_real_sensor_->state>0 && this->cell_count_settings_number_->state>0){
-      this->reset_status_online_tracker_();
-    } else {
-      ESP_LOGI(TAG, "Cannot set ONLINE until arrived both 0x01 and 0x02 frame types");
+    if (frame_type == 0x02) {
+      if (!this->settings_ok_) {
+        ESP_LOGD(TAG, "===== [BMS 0x%02X] ONLINE GATE | settings=0 (waiting for 0x01) =====", this->address_);
+        return;
+      }
+      const uint32_t now = millis();
+      const bool settings_fresh = (now - this->last_settings_ms_) <= ONLINE_DATA_MAX_AGE_MS;
+      const bool cellinfo_fresh = (now - this->last_cellinfo_ms_) <= ONLINE_DATA_MAX_AGE_MS;
+  ESP_LOGD(TAG, "===== [BMS 0x%02X] ONLINE GATE | settings=%d cellinfo=%d voltage=%d soc=%d fresh_s=%d fresh_c=%d =====",
+           this->address_,
+           (int) this->settings_ok_,
+           (int) this->cellinfo_ok_,
+           (int) this->voltage_ok_,
+           (int) this->soc_ok_,
+           (int) settings_fresh,
+           (int) cellinfo_fresh);
+      if (this->settings_ok_ && this->cellinfo_ok_ && this->voltage_ok_ && this->soc_ok_ && settings_fresh &&
+          cellinfo_fresh) {
+        this->reset_status_online_tracker_();
+      } else {
+        ESP_LOGD(TAG, "===== [BMS 0x%02X] ONLINE GATE | NOT READY =====", this->address_);
+      }
     }
       
   } else {
     ESP_LOGD(TAG, "This BMS address is: %d  and address received %d ==> IDLE", this->address_, origin_address);
   }
+}
+
+void JkRS485Bms::update_cell_extra_resistance_(const std::vector<uint8_t> &data, uint8_t offset, uint8_t cells) {
+  float voltages[32];
+  for (uint8_t i = 0; i < cells; i++) {
+    voltages[i] = uint16_to_float(&data[i * 2 + 6]) / 1000.0f;
+    if (voltages[i] <= 0)  // a cell missing in between: the others cannot be told apart
+      cells = 0;
+  }
+  const uint32_t now = millis();
+  if (data[140 + offset] != 0) {  // the balancer moves the voltages of two cells
+    this->cell_extra_resistance_.pause();
+  } else {
+    this->cell_extra_resistance_.update(now, voltages, cells, int32_to_float(&data[126 + offset]) / 1000.0f);
+  }
+  if (now - this->cell_extra_resistance_saved_ >= CELL_EXTRA_RESISTANCE_SAVE_MS)
+    this->save_cell_extra_resistance_();
+  if (this->cell_extra_resistance_.ready() && now - this->cell_extra_resistance_published_ >= 60000) {
+    this->cell_extra_resistance_published_ = now;
+    this->publish_cell_extra_resistance_(true);
+  }
+}
+
+bool JkRS485Bms::measures_connections_() const {
+  return this->cell_extra_resistance_max_sensor_ != nullptr ||
+         this->cell_extra_resistance_max_cell_number_sensor_ != nullptr ||
+         std::any_of(std::begin(this->cell_extra_resistance_sensors_), std::end(this->cell_extra_resistance_sensors_),
+                     [](const sensor::Sensor *sensor) { return sensor != nullptr; });
+}
+
+void JkRS485Bms::save_cell_extra_resistance_() {
+  this->cell_extra_resistance_saved_ = millis();
+  const float weight = this->cell_extra_resistance_.weight();
+  if (!this->measures_connections_() || weight <= 0)
+    return;
+  // At its maximum the weight does not change any more, but the results do
+  if (weight == this->cell_extra_resistance_saved_weight_ && weight < CellExtraResistance::MEMORY)
+    return;
+  this->cell_extra_resistance_saved_weight_ = weight;
+  const CellExtraResistance::Saved saved = this->cell_extra_resistance_.save();
+  this->cell_extra_resistance_pref_.save(&saved);
+}
+
+// Before an update or a restart asked for. After a power cut, the last periodic copy is used.
+void JkRS485Bms::on_safe_shutdown() { this->save_cell_extra_resistance_(); }
+
+void JkRS485Bms::reset_cell_extra_resistance() {
+  this->cell_extra_resistance_ = CellExtraResistance();
+  this->cell_extra_resistance_saved_weight_ = 0;
+  if (this->measures_connections_()) {
+    const CellExtraResistance::Saved empty{};
+    this->cell_extra_resistance_pref_.save(&empty);
+  }
+  this->publish_cell_extra_resistance_(false);
+  ESP_LOGI(TAG, "BMS address %02X: measurement of the connections started again", this->address_);
+}
+
+void JkRS485Bms::publish_cell_extra_resistance_(bool available) {
+  float max = NAN;
+  uint8_t max_cell = 0;
+  for (uint8_t i = 0; i < 32; i++) {
+    const float value = available ? this->cell_extra_resistance_.milliohm(i) : NAN;
+    if (!std::isnan(value) && (std::isnan(max) || value > max)) {
+      max = value;
+      max_cell = i + 1;
+    }
+    this->publish_state_(this->cell_extra_resistance_sensors_[i], value);
+  }
+  this->publish_state_(this->cell_extra_resistance_max_sensor_, max);
+  this->publish_state_(this->cell_extra_resistance_max_cell_number_sensor_, max_cell > 0 ? (float) max_cell : NAN);
+}
+
+// Used by the complete frame and by the short reads, so that both always publish the same way
+void JkRS485Bms::publish_electrical_values_(float voltage, float current) {
+  this->publish_state_(this->battery_voltage_sensor_, voltage);
+  this->last_current_ = current;
+  this->last_voltage_ = voltage;
+  this->publish_state_(this->battery_current_sensor_, current);
+  // The power reported by the BMS is unsigned
+  const float power = voltage * current;
+  this->publish_state_(this->battery_power_sensor_, power);
+  this->watch_overcurrent_(current);
+  this->publish_state_(this->battery_power_charging_sensor_, std::max(0.0f, power));               // 500W vs 0W -> 500W
+  this->publish_state_(this->battery_power_discharging_sensor_, std::abs(std::min(0.0f, power)));  // -500W vs 0W -> 500W
+}
+
+void JkRS485Bms::publish_alarms_(uint32_t bitmask) {
+  binary_sensor::BinarySensor *const alarms[24] = {
+      this->alarm_wireres_binary_sensor_,  // bit 0
+      this->alarm_mosotp_binary_sensor_,  // bit 1
+      this->alarm_cellquantity_binary_sensor_,  // bit 2
+      this->alarm_cursensorerr_binary_sensor_,  // bit 3
+      this->alarm_cellovp_binary_sensor_,  // bit 4
+      this->alarm_batovp_binary_sensor_,  // bit 5
+      this->alarm_chocp_binary_sensor_,  // bit 6
+      this->alarm_chscp_binary_sensor_,  // bit 7
+      this->alarm_chotp_binary_sensor_,  // bit 8
+      this->alarm_chutp_binary_sensor_,  // bit 9
+      this->alarm_cpuauxcommuerr_binary_sensor_,  // bit 10
+      this->alarm_celluvp_binary_sensor_,  // bit 11
+      this->alarm_batuvp_binary_sensor_,  // bit 12
+      this->alarm_dchocp_binary_sensor_,  // bit 13
+      this->alarm_dchscp_binary_sensor_,  // bit 14
+      this->alarm_dchotp_binary_sensor_,  // bit 15
+      this->alarm_chargemos_binary_sensor_,  // bit 16
+      this->alarm_dischargemos_binary_sensor_,  // bit 17
+      this->alarm_gpsdisconneted_binary_sensor_,  // bit 18
+      this->alarm_modifypwdintime_binary_sensor_,  // bit 19
+      this->alarm_dischargeonfailed_binary_sensor_,  // bit 20
+      this->alarm_batteryovertemp_binary_sensor_,  // bit 21
+      this->alarm_temperaturesensoranomaly_binary_sensor_,  // bit 22
+      this->alarm_plcmoduleanomaly_binary_sensor_,  // bit 23
+  };
+  this->battery_total_alarms_count_ = 0;
+  this->battery_total_alarms_active_ = 0;
+  for (uint8_t bit = 0; bit < 24; bit++) {
+    this->publish_alarm_state_(alarms[bit], (bitmask >> bit) & 1);
+  }
+  // A float holds 24 bits exactly: with bits 24-31 set, use errors_bitmask() for the exact value
+  this->errors_bitmask_ = bitmask;
+  // Alarms 24 to 28 have no binary sensor of their own, but they are alarms too
+  for (uint8_t bit = 24; bit < jk_alarms::ERRORS_SIZE; bit++) {
+    this->battery_total_alarms_count_++;
+    this->battery_total_alarms_active_ += (bitmask >> bit) & 1;
+  }
+  this->publish_state_(this->errors_bitmask_sensor_, (float) bitmask);
+  // A float only holds 24 bits exactly: this one keeps the 32. Same key and format as jk_bms_ble
+  char errors_bitmask_hex[11];  // "0x", 8 digits and the end
+  snprintf(errors_bitmask_hex, sizeof(errors_bitmask_hex), "0x%08X", (unsigned) bitmask);
+  this->publish_state_(this->errors_bitmask_hex_text_sensor_, errors_bitmask_hex);
+  this->publish_state_(this->errors_text_sensor_, jk_alarms::alarms_to_string(bitmask));
+  this->publish_state_(this->battery_total_alarms_count_sensor_, (float) this->battery_total_alarms_count_);
+  this->publish_state_(this->battery_total_alarms_active_sensor_, (float) this->battery_total_alarms_active_);
+}
+
+// Time left until the BMS cuts off for overcurrent. Called with every reading of the current.
+void JkRS485Bms::watch_overcurrent_(float current) {
+  if (!this->settings_ok_)
+    return;
+  const uint32_t now = millis();
+  // Limits and delays as set in the BMS: 0x102C, 0x1030 (charge), 0x1038 and 0x103C (discharge)
+  const float charge_delay = this->settings_raw_[12], discharge_delay = this->settings_raw_[15];
+  this->charge_overcurrent_.update(now, std::max(0.0f, current), this->settings_raw_[11] / 1000.0f);
+  this->discharge_overcurrent_.update(now, std::min(0.0f, current), this->settings_raw_[14] / 1000.0f);
+  const float charge_left = std::max(0.0f, charge_delay - this->charge_overcurrent_.elapsed());
+  const float discharge_left = std::max(0.0f, discharge_delay - this->discharge_overcurrent_.elapsed());
+  const bool charging = this->charge_overcurrent_.counting();
+  const float left = std::floor(charging ? charge_left : discharge_left);
+  const float delay = charging ? charge_delay : discharge_delay;
+  const bool counting = charging || this->discharge_overcurrent_.counting();
+  if (left != this->overcurrent_left_) {
+    this->overcurrent_left_ = left;
+    this->publish_state_(this->overcurrent_time_left_sensor_, left);
+  }
+  // A start-up peak of a few seconds is not worth a warning
+  const bool warning = counting && left <= delay * 2 / 3;
+  if (warning != this->overcurrent_warning_ || !this->overcurrent_published_) {
+    if (warning) {
+      ESP_LOGW(TAG, "BMS address %02X: %.1f A, over its limit. It will cut off in about %.0f s", this->address_, current,
+               left);
+    }
+    this->overcurrent_published_ = true;
+    this->overcurrent_warning_ = warning;
+    if (this->overcurrent_warning_binary_sensor_ != nullptr)
+      this->overcurrent_warning_binary_sensor_->publish_state(warning);
+  }
+}
+
+bool JkRS485Bms::get_snapshot(jk_rs485_sniffer::BmsSnapshot *snapshot) const {
+  snapshot->address = this->address_;
+  snapshot->last_incident = this->incidents_ != nullptr ? this->incidents_->record().number : 0;
+  snapshot->online = this->online_;
+  if (!this->online_)
+    return true;
+  snapshot->voltage = this->last_voltage_;
+  snapshot->current = this->last_current_;
+  snapshot->soc = this->last_soc_;
+  snapshot->alarms = this->errors_bitmask_;
+  snapshot->switches = this->switches_;
+  snapshot->temperature_max = this->temperature_max_;
+  if (this->charge_overcurrent_.counting() || this->discharge_overcurrent_.counting())
+    snapshot->overcurrent_left = this->overcurrent_left_;
+  snapshot->cells = std::min<uint8_t>(this->settings_cell_count_, 32);
+  for (uint8_t i = 0; i < snapshot->cells; i++) {
+    snapshot->cell_mv[i] = this->cell_mv_[i];
+    snapshot->extra_milliohm[i] =
+        this->cell_extra_resistance_.ready() ? this->cell_extra_resistance_.milliohm(i) : NAN;
+  }
+  return true;
+}
+
+bool JkRS485Bms::load_incident(uint32_t number, std::vector<uint8_t> *raw) {
+  if (this->incidents_ == nullptr)
+    return false;
+  std::unique_ptr<IncidentRecorder::Record> record(new IncidentRecorder::Record());
+  if (!this->incident_prefs_[number % INCIDENTS].load(record.get()) || !record->valid() || record->number != number)
+    return false;
+  const auto *bytes = reinterpret_cast<const uint8_t *>(record.get());
+  raw->assign(bytes, bytes + sizeof(*record));
+  return true;
+}
+
+// Every reading of a BMS that is online, with the cells and switches of its last complete frame
+void JkRS485Bms::record_sample_(float voltage, float current, uint8_t soc) {
+  this->last_soc_ = soc;
+  if (this->incidents_ == nullptr || !this->online_)
+    return;
+  IncidentRecorder::Sample sample{};
+  sample.alarms = this->errors_bitmask_;
+  sample.current = std::lround(std::max(-3000.0f, std::min(3000.0f, current)) * 10);
+  sample.voltage = std::lround(voltage * 100);
+  sample.cell_max = this->cell_max_mv_;
+  sample.cell_min = this->cell_min_mv_;
+  sample.soc = soc;
+  sample.switches = this->switches_;
+  const uint32_t alarms_before = this->incidents_->record().alarms;
+  this->incidents_->add(millis(), sample);
+
+  uint16_t reasons = 0;
+  bool other_alarm = false;
+  if (this->overcurrent_warning_) {
+    reasons |= IncidentRecorder::OVERCURRENT;
+    if (this->overcurrent_left_ <= 5)
+      reasons |= IncidentRecorder::CUT_OFF_NEAR;
+  }
+  if (this->incident_known_) {
+    const uint32_t alarms = this->errors_bitmask_ & ~this->incident_alarms_ & ~ALARMS_NOT_RECORDED;
+    if (alarms != 0)
+      reasons |= IncidentRecorder::ALARM;
+    other_alarm = (alarms & ~alarms_before) != 0;
+    const uint8_t opened = this->incident_switches_ & ~this->switches_;
+    if (opened & 1)
+      reasons |= IncidentRecorder::CHARGE_OFF;
+    if (opened & 2)
+      reasons |= IncidentRecorder::DISCHARGE_OFF;
+  }
+  this->incident_known_ = true;
+  this->incident_alarms_ = this->errors_bitmask_;
+  this->incident_switches_ = this->switches_;
+  if (reasons != 0)
+    this->incident_(reasons, other_alarm);
+}
+
+void JkRS485Bms::incident_(uint16_t reasons, bool other_alarm) {
+  if (this->incidents_ == nullptr || this->incidents_->record().count == 0)
+    return;
+  const int64_t epoch = ::time(nullptr);
+  const bool first = !this->incidents_->recording();
+  if (!this->incidents_->trigger(millis(), reasons, epoch > 1700000000 ? epoch : 0, other_alarm))
+    return;
+  this->save_incident_();
+  // The same moment in the other batteries: a cut-off of one of them moves its load to the rest
+  if (first && !(reasons & IncidentRecorder::OTHER_BMS))
+    this->parent_->report_incident(this);
+}
+
+void JkRS485Bms::save_incident_() {
+  const auto &record = this->incidents_->record();
+  this->incident_prefs_[record.number % INCIDENTS].save(&record);
+  // ESPHome would write it to the flash up to a minute later, and the power may be about to go
+  global_preferences->sync();
+  this->publish_incident_(record);
+}
+
+void JkRS485Bms::publish_incident_(const IncidentRecorder::Record &record) {
+  static const char *const NAMES[] = {"overcurrent", "about to cut off", nullptr, "discharge off", "charge off",
+                                      "no answer", "incident in another BMS", "asked for"};
+  std::string text = "unknown time";
+  if (record.epoch != 0) {
+    char when[24];
+    if (ESPTime::from_epoch_local(record.epoch).strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S") > 0)
+      text = when;
+  }
+  const char *separator = ": ";
+  for (uint8_t bit = 0; bit < 8; bit++) {
+    if (((record.reasons >> bit) & 1) && NAMES[bit] != nullptr) {
+      text += separator;
+      text += NAMES[bit];
+      separator = ", ";
+    }
+  }
+  const uint32_t alarms = record.alarms & ~ALARMS_NOT_RECORDED;
+  if (alarms != 0) {
+    text += separator;
+    text += "alarm " + jk_alarms::alarms_to_string(alarms);
+  }
+  int16_t current = 0;
+  uint16_t voltage = 0xFFFF, cell_max = 0, cell_min = 0xFFFF;
+  for (uint16_t i = 0; i < record.count; i++) {
+    const auto &sample = record.at(i);
+    if (std::abs(sample.current) > std::abs(current))
+      current = sample.current;
+    voltage = std::min(voltage, sample.voltage);
+    cell_max = std::max(cell_max, sample.cell_max);
+    if (sample.cell_min > 0)
+      cell_min = std::min(cell_min, sample.cell_min);
+  }
+  char numbers[96];
+  snprintf(numbers, sizeof(numbers), ". Peak %.1f A, lowest %.2f V, cells %.3f to %.3f V", current / 10.0f,
+           voltage / 100.0f, cell_min == 0xFFFF ? NAN : cell_min / 1000.0f, cell_max / 1000.0f);
+  if (text.size() + strlen(numbers) > 255)  // the most that Home Assistant takes
+    text = text.substr(0, 252 - strlen(numbers)) + "...";
+  text += numbers;
+  ESP_LOGW(TAG, "BMS address %02X, incident %u: %s", this->address_, (unsigned) record.number, text.c_str());
+  this->publish_state_(this->last_incident_text_sensor_, text);
+}
+
+void JkRS485Bms::log_incidents() {
+  if (this->incidents_ == nullptr)
+    return;
+  const uint32_t last = this->incidents_->record().number;
+  if (last == 0) {
+    ESP_LOGI(TAG, "BMS address %02X: no incidents", this->address_);
+    return;
+  }
+  this->incident_to_log_.reset(new IncidentRecorder::Record());  // NOLINT(cppcoreguidelines-owning-memory)
+  this->incident_number_to_log_ = last >= INCIDENTS ? last - INCIDENTS + 1 : 1;
+  this->incident_line_to_log_ = 0;
+}
+
+void JkRS485Bms::loop() {
+  if (this->incidents_ == nullptr)
+    return;
+  if (this->incidents_->finished(millis()))
+    this->save_incident_();
+  if (this->incident_to_log_ == nullptr)
+    return;
+  // One line per loop, a whole incident at once would not fit in the log
+  auto &record = *this->incident_to_log_;
+  const uint32_t number = this->incident_number_to_log_;
+  if (this->incident_line_to_log_ == 0) {
+    if (this->incident_prefs_[number % INCIDENTS].load(&record) && record.valid() && record.number == number) {
+      ESP_LOGI(TAG, "BMS address %02X, incident %u, epoch %lld, reasons 0x%02X", this->address_, (unsigned) number,
+               (long long) record.epoch, (unsigned) record.reasons);
+      ESP_LOGI(TAG, "incident;s;A;V;cell max;cell min;SOC;charge;discharge;alarms");
+    } else {
+      record.count = 0;
+    }
+  }
+  if (this->incident_line_to_log_ < record.count) {
+    const auto &sample = record.at(this->incident_line_to_log_++);
+    ESP_LOGI(TAG, "%02X-%u;%.1f;%.1f;%.2f;%.3f;%.3f;%u;%u;%u;0x%08X", this->address_, (unsigned) number,
+             record.seconds(sample), sample.current / 10.0f, sample.voltage / 100.0f, sample.cell_max / 1000.0f,
+             sample.cell_min / 1000.0f, (unsigned) sample.soc, (unsigned) (sample.switches & 1),
+             (unsigned) (sample.switches >> 1 & 1), (unsigned) sample.alarms);
+    return;
+  }
+  this->incident_line_to_log_ = 0;
+  if (number >= this->incidents_->record().number) {
+    this->incident_to_log_.reset();
+  } else {
+    this->incident_number_to_log_++;
+  }
+}
+
+void JkRS485Bms::on_write_verified(uint16_t reg) {
+  if (reg >= 0x1000 && reg <= 0x1084) {
+    this->settings_accepted_[(reg - 0x1000) / 4] = true;
+  } else if (reg == 0x1114) {
+    this->settings_accepted_[SETTING_SWITCHES] = true;
+  } else if (reg == 0x1504) {
+    this->settings_accepted_[SETTING_TIMES] = true;
+  }
+}
+
+// Compares the settings just read with the saved copy and with the first BMS. A change made from
+// here is not a surprise and updates the copy, so only those made elsewhere are reported.
+void JkRS485Bms::watch_settings_() {
+  if (this->settings_changed_text_sensor_ == nullptr && this->settings_different_text_sensor_ == nullptr)
+    return;
+  bool steady = true;
+  for (uint8_t i = 0; i < WATCHED_SETTINGS; i++) {
+    int32_t value;
+    if (i == SETTING_SWITCHES) {
+      value = this->switches_register_raw_ & SWITCHES_MASK;
+    } else if (i == SETTING_TIMES) {
+      value = this->device_info_ok_ ? this->times_register_raw_ : SETTING_UNKNOWN;
+    } else {
+      value = this->settings_raw_[i];
+    }
+    // A damaged frame can pass the 8-bit sum: a value counts once it is read twice in a row
+    if (value == this->settings_last_[i]) {
+      this->settings_steady_[i] = value;
+    } else {
+      steady = false;
+    }
+    this->settings_last_[i] = value;
+  }
+  if (!this->settings_steady_ok_) {
+    if (!steady || !this->settings_read_once_) {
+      this->settings_read_once_ = true;
+      return;
+    }
+    this->settings_steady_ok_ = true;
+  }
+
+  if (this->settings_changed_text_sensor_ != nullptr) {
+    const bool first_time = this->settings_saved_.version != SETTINGS_VERSION;
+    bool save = first_time;
+    std::string changed;
+    for (uint8_t i = 0; i < WATCHED_SETTINGS; i++) {
+      const bool confirmed = this->settings_last_[i] == this->settings_steady_[i];
+      const bool new_times = i == SETTING_TIMES && this->settings_saved_.value[i] == SETTING_UNKNOWN;
+      if (first_time || new_times || (this->settings_accepted_[i] && confirmed)) {
+        save |= this->settings_saved_.value[i] != this->settings_steady_[i];
+        this->settings_saved_.value[i] = this->settings_steady_[i];
+        this->settings_accepted_[i] = false;
+      }
+      if (!this->settings_accepted_[i])
+        append_difference(changed, i, this->settings_steady_[i], this->settings_saved_.value[i], "was");
+    }
+    if (save) {
+      this->settings_saved_.version = SETTINGS_VERSION;
+      this->settings_pref_.save(&this->settings_saved_);
+      ESP_LOGI(TAG, "BMS address %02X: copy of its settings saved", this->address_);
+    }
+    this->publish_if_new_(this->settings_changed_text_sensor_, &this->settings_changed_, limited_state(changed));
+  }
+
+  if (this->settings_different_text_sensor_ != nullptr) {
+    uint8_t other_address = 0;
+    const int32_t *other = this->parent_->get_settings_of_first(this, &other_address);
+    if (other == nullptr)
+      return;  // the first BMS itself, or not read yet
+    char label[16];
+    snprintf(label, sizeof(label), "BMS %u:", (unsigned) other_address);
+    std::string different;
+    for (uint8_t i = 0; i < WATCHED_SETTINGS; i++) {
+      if (i != SETTING_CAPACITY)  // each battery has its own
+        append_difference(different, i, this->settings_steady_[i], other[i], label);
+    }
+    this->publish_if_new_(this->settings_different_text_sensor_, &this->settings_different_, limited_state(different));
+  }
+}
+
+void JkRS485Bms::publish_if_new_(text_sensor::TextSensor *sensor, std::string *last, const std::string &state) {
+  if (state == *last)
+    return;
+  if (state != "OK") {
+    ESP_LOGW(TAG, "BMS address %02X, settings: %s", this->address_, state.c_str());
+  }
+  *last = state;
+  this->publish_state_(sensor, state);
+}
+
+void JkRS485Bms::accept_settings() {
+  for (bool &accepted : this->settings_accepted_)
+    accepted = true;
+}
+
+// Answer to a short read (see LIVE_BLOCK_ADDRESS). It only refreshes a BMS that is online thanks to
+// its complete frames: it never brings one online nor keeps it so.
+void JkRS485Bms::on_live_data(const uint8_t *data) {
+  if (this->protocol_version_ != PROTOCOL_VERSION_JK02_32S || !this->online_)
+    return;
+  const auto u32 = [data](size_t at) {
+    return (uint32_t(data[at]) << 24) | (uint32_t(data[at + 1]) << 16) | (uint32_t(data[at + 2]) << 8) | data[at + 3];
+  };
+  const float voltage = u32(0) / 1000.0f;
+  const float current = (int32_t) u32(8) / 1000.0f;
+  const uint8_t soc = data[23];
+  // Its CRC is right, but a JK with another register map would give other values. The voltage is
+  // compared with the one of the complete frame, a few seconds old at most.
+  if (std::fabs(voltage - this->frame_voltage_) > this->frame_voltage_ * 0.2f ||
+      std::fabs(current) > MAX_PLAUSIBLE_CURRENT || soc > 100) {
+    if (this->live_rejected_ < 5) {  // enough to see it in the log
+      this->live_rejected_++;
+      ESP_LOGW(TAG, "BMS address %02X: short read ignored (%.3f V, %.3f A, %u %%), the complete frame has %.3f V",
+               this->address_, voltage, current, (unsigned) soc, this->frame_voltage_);
+    }
+    return;
+  }
+  this->publish_electrical_values_(voltage, current);
+  this->publish_state_(this->battery_capacity_state_of_charge_sensor_, (float) soc);
+  const uint32_t alarms = u32(16);
+  if (alarms != this->errors_bitmask_)
+    this->publish_alarms_(alarms);
+  this->record_sample_(voltage, current, soc);
 }
 
 void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
@@ -611,9 +950,36 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
     offset = 16;
   }
 
-  ESP_LOGI(TAG, "Decoding cell info frame.... [ADDRESS: %02X] %d bytes received", this->address_, data.size());
-  //ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 150).c_str());
-  //ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 150, data.size() - 150).c_str());
+  // Highest field read below is data[226 + 2 * offset] (2 bytes) - reject short/malformed
+  // frames before indexing into them instead of relying solely on the sniffer's own
+  // framing to guarantee length.
+  const size_t min_len = 228 + 2 * offset;
+  if (data.size() < min_len) {
+    ESP_LOGW(TAG, "Cell info frame too short (%d bytes, need >= %d) - ignoring", data.size(), min_len);
+    return;
+  }
+
+  // The frame checksum is an 8-bit sum: about 1 in 256 damaged frames gets through. Drop the
+  // whole frame when it holds values no battery can have, before publishing any of them.
+  // From byte 112 on, the 32S layout is shifted by twice the cell offset.
+  const float frame_voltage = uint32_to_float(&data[118 + 2 * offset]) / 1000.0f;
+  const float frame_current = int32_to_float(&data[126 + 2 * offset]) / 1000.0f;
+  const uint8_t frame_soc = data[141 + 2 * offset];
+  float frame_cell_max = 0.0f;
+  for (uint8_t i = 0; i < 24 + offset / 2; i++) {
+    frame_cell_max = std::max(frame_cell_max, uint16_to_float(&data[i * 2 + 6]) / 1000.0f);
+  }
+  if (frame_voltage <= 0.0f || frame_voltage > MAX_PLAUSIBLE_BATTERY_VOLTAGE ||
+      std::fabs(frame_current) > MAX_PLAUSIBLE_CURRENT || frame_soc > 100 ||
+      frame_cell_max > MAX_PLAUSIBLE_CELL_VOLTAGE) {
+    ESP_LOGW(TAG, "BMS address %02X: impossible values (%.3f V, %.3f A, %u %%, cell %.3f V) - frame ignored",
+             this->address_, frame_voltage, frame_current, (unsigned) frame_soc, frame_cell_max);
+    return;
+  }
+
+  ESP_LOGD(TAG, "Decoding cell info frame.... [ADDRESS: %02X] %d bytes received", this->address_, data.size());
+  //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 150).c_str());
+  //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 150, data.size() - 150).c_str());
 
   // 6 example responses (128+128+44 = 300 bytes per frame)
   //
@@ -666,23 +1032,28 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   float cell_voltage;
   float cell_resistance;
 
-  uint8_t cells_from_settings = (uint8_t) this->cell_count_settings_number_->state;
-
-  if (cells_from_settings>0){
-    cells=cells_from_settings;
+  // Taken from the settings frame, so it works without the optional cell_count_settings number
+  if (this->settings_cell_count_ > 0) {
+    cells = this->settings_cell_count_;
+  }
+  if (cells > 32) {
+    cells = 32;  // size of cells_[]
   }
 
 
   for (uint8_t i = 0; i < cells; i++) {
-    cell_voltage    = uint16_to_float(&data[i * 2 + 6]) * 0.001f;              //(float) jk_get_16bit(i * 2 + 6) * 0.001f;
-    cell_resistance = uint16_to_float(&data[(i * 2 + 64 + offset)]) * 0.001f;  //(float) jk_get_16bit(i * 2 + 64 + offset) * 0.001f;
+    cell_voltage    = uint16_to_float(&data[i * 2 + 6]) / 1000.0f;              //(float) jk_get_16bit(i * 2 + 6) * 0.001f;
+    cell_resistance = uint16_to_float(&data[(i * 2 + 64 + offset)]) / 1000.0f;  //(float) jk_get_16bit(i * 2 + 64 + offset) * 0.001f;
+    this->cell_mv_[i] = std::lround(cell_voltage * 1000);
     if (cell_voltage > 0){
       cell_count_real++;
       if (cell_voltage < cell_voltage_min) {
         cell_voltage_min = cell_voltage;
+        cell_voltage_min_cell_number = i;
       }
       if (cell_voltage > cell_voltage_max) {
         cell_voltage_max = cell_voltage;
+        cell_voltage_max_cell_number = i;
       }
 
       if (cell_resistance < cell_resistance_min) {
@@ -699,13 +1070,9 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
     ESP_LOGVV(TAG, "Debug point 000 %d (--> %f) (--> %f)",i, cell_voltage, cell_resistance);
 
 
-    ESP_LOGD(TAG, "[ADDRESS: %02X]  %02d --> V: %fV",this->address_,i, cell_voltage);
-    if(this->address_==1 && i==2){
-      this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
-    } else {
-      this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
-    }
-    ESP_LOGD(TAG, "                  --> R: %fohm",cell_resistance);
+    ESP_LOGVV(TAG, "[ADDRESS: %02X]  %02d --> V: %fV",this->address_,i, cell_voltage);
+    this->publish_state_(this->cells_[i].cell_voltage_sensor_, cell_voltage);
+    ESP_LOGVV(TAG, "                  --> R: %fohm",cell_resistance);
     this->publish_state_(this->cells_[i].cell_resistance_sensor_, cell_resistance);  
 
     //cell_count_real=i;
@@ -717,12 +1084,32 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   
   ESP_LOGVV(TAG, "Debug point 001");
   this->publish_state_(this->cell_count_real_sensor_, (float) cell_count_real);
-  this->publish_state_(this->cell_voltage_min_sensor_, cell_voltage_min);
-  this->publish_state_(this->cell_voltage_max_sensor_, cell_voltage_max);
-  this->publish_state_(this->cell_resistance_min_sensor_, cell_resistance_min);
-  this->publish_state_(this->cell_resistance_max_sensor_, cell_resistance_max);
-  this->publish_state_(this->cell_resistance_max_cell_number_sensor_, (float) cell_resistance_max_cell_number+1);
-  this->publish_state_(this->cell_resistance_min_cell_number_sensor_, (float) cell_resistance_min_cell_number+1);
+  // cell_voltage_min/max and cell_resistance_min/max still hold their sentinel
+  // defaults (100.0f/-100.0f, 1000.0f/-1000.0f) if no cell in this frame reported
+  // a voltage > 0 - publish NAN instead of leaking the sentinel as if it were real.
+  if (cell_count_real > 0) {
+    this->publish_state_(this->cell_voltage_min_sensor_, cell_voltage_min);
+    this->publish_state_(this->cell_voltage_max_sensor_, cell_voltage_max);
+    this->cell_min_mv_ = std::lround(cell_voltage_min * 1000);
+    this->cell_max_mv_ = std::lround(cell_voltage_max * 1000);
+    // Bytes 62 and 63 also hold these numbers, but the BMS picks them at another moment:
+    // they often point to a cell that is not the highest or lowest one of this frame.
+    this->publish_state_(this->cell_voltage_min_cell_number_sensor_, (float) cell_voltage_min_cell_number + 1);
+    this->publish_state_(this->cell_voltage_max_cell_number_sensor_, (float) cell_voltage_max_cell_number + 1);
+    this->publish_state_(this->cell_resistance_min_sensor_, cell_resistance_min);
+    this->publish_state_(this->cell_resistance_max_sensor_, cell_resistance_max);
+    this->publish_state_(this->cell_resistance_max_cell_number_sensor_, (float) cell_resistance_max_cell_number+1);
+    this->publish_state_(this->cell_resistance_min_cell_number_sensor_, (float) cell_resistance_min_cell_number+1);
+  } else {
+    this->publish_state_(this->cell_voltage_min_sensor_, NAN);
+    this->publish_state_(this->cell_voltage_max_sensor_, NAN);
+    this->publish_state_(this->cell_voltage_min_cell_number_sensor_, NAN);
+    this->publish_state_(this->cell_voltage_max_cell_number_sensor_, NAN);
+    this->publish_state_(this->cell_resistance_min_sensor_, NAN);
+    this->publish_state_(this->cell_resistance_max_sensor_, NAN);
+    this->publish_state_(this->cell_resistance_max_cell_number_sensor_, NAN);
+    this->publish_state_(this->cell_resistance_min_cell_number_sensor_, NAN);
+  }
   ESP_LOGVV(TAG, "Debug point 002");
 
   //ESP_LOGV(TAG, "Cell MAX voltage:    %f", cell_voltage_max);
@@ -739,15 +1126,13 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   //ESP_LOGV(TAG, "Enabled cells bitmask: 0x%02X 0x%02X 0x%02X 0x%02X", data[54 + offset], data[55 + offset],data[56 + offset], data[57 + offset]);
 
   // 58    2   0x00 0x0D              cell average voltage  0.001        V
-  this->publish_state_(this->cell_average_voltage_sensor_, uint16_to_float(&data[58+offset]) * 0.001f);    // (float) jk_get_16bit(58 + offset) * 0.001f);
+  this->publish_state_(this->cell_average_voltage_sensor_, uint16_to_float(&data[58+offset]) / 1000.0f);    // (float) jk_get_16bit(58 + offset) * 0.001f);
 
   // 60    2   0x00 0x00              cell delta voltage    0.001        V
-  this->publish_state_(this->cell_delta_voltage_sensor_, uint16_to_float(&data[60+offset]) * 0.001f);    // (float) jk_get_16bit(60 + offset) * 0.001f);
+  this->publish_state_(this->cell_delta_voltage_sensor_, uint16_to_float(&data[60+offset]) / 1000.0f);    // (float) jk_get_16bit(60 + offset) * 0.001f);
 
   // 62    1   0x00                   Cell voltage max cell number      1
-  this->publish_state_(this->cell_voltage_max_cell_number_sensor_, (float) data[62 + offset] + 1);
   // 63    1   0x00                   Cell voltage min cell number      1
-  this->publish_state_(this->cell_voltage_min_cell_number_sensor_, (float) data[63 + offset] + 1);
   // 64    2   0x9D 0x01              Resistance Cell 01    0.001        Ohm
   // 66    2   0x96 0x01              Resistance Cell 02    0.001        Ohm
   // 68    2   0x8C 0x01              Resistance Cell 03    0.001        Ohm
@@ -758,7 +1143,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
 
   // 112   2   0x00 0x00              Unknown112
   if (frame_version == FRAME_VERSION_JK02_32S) {
-    temp_param_value=int16_to_float(&data[112+offset]) * 0.1f;
+    temp_param_value=int16_to_float(&data[112+offset]) / 10.0f;
     this->publish_state_(this->temperature_powertube_sensor_, temp_param_value);
   //} else {
     //ESP_LOGD(TAG, "Unknown112: 0x%02X 0x%02X", data[112 + offset], data[113 + offset]);
@@ -768,30 +1153,26 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   //ESP_LOGD(TAG, "Wire resistance warning bitmask: 0x%02X 0x%02X 0x%02X 0x%02X", data[114 + offset], data[115 + offset],data[116 + offset], data[117 + offset]);
 
   // 118 [144=118+26]  4   0x03 0xD0 0x00 0x00    Battery voltage       0.001        V
-  float battery_voltage =  uint32_to_float(&data[118+offset]) * 0.001f; //(float) jk_get_32bit(118 + offset) * 0.001f;
-  this->publish_state_(this->battery_voltage_sensor_, battery_voltage);
+  float battery_voltage =  uint32_to_float(&data[118+offset]) / 1000.0f; //(float) jk_get_32bit(118 + offset) * 0.001f;
+  this->frame_voltage_ = battery_voltage;
+  this->voltage_ok_ = !std::isnan(battery_voltage) && !std::isinf(battery_voltage);
   //ESP_LOGD(TAG, " BATTERY VOLTAGE 144: %f", battery_voltage);
 
 
   // 122   4   0x00 0x00 0x00 0x00    Battery power         0.001        W
   // 126   4   0x00 0x00 0x00 0x00    Charge current        0.001        A
-  float current = int32_to_float(&data[126+offset]) * 0.001f;
-  this->publish_state_(this->battery_current_sensor_, current);
-
-  // Don't use byte 122 because it's unsigned
-  // float power = (float) ((int32_t) jk_get_32bit(122 + offset)) * 0.001f;
-  float power = battery_voltage * current;
-  this->publish_state_(this->battery_power_sensor_, power);
-  this->publish_state_(this->battery_power_charging_sensor_, std::max(0.0f, power));  // 500W vs 0W -> 500W
-  this->publish_state_(this->battery_power_discharging_sensor_,
-                       std::abs(std::min(0.0f, power)));  // -500W vs 0W -> 500W
+  float current = int32_to_float(&data[126+offset]) / 1000.0f;
+  this->publish_electrical_values_(battery_voltage, current);
+  this->update_cell_extra_resistance_(data, offset, cell_count_real);
 
   // 130 [156 = 130+26]   2   0xBE 0x00              Temperature Sensor 1  0.1          °C
-  temp_param_value=int16_to_float(&data[130+offset]) * 0.1f;
+  temp_param_value=int16_to_float(&data[130+offset]) / 10.0f;
+  this->temperature_max_ = temp_param_value;
   this->publish_state_(this->temperatures_[0].temperature_sensor_,temp_param_value);
 
   // 132 [158 = 132+26]   2   0xBF 0x00              Temperature Sensor 2  0.1          °C
-  temp_param_value=int16_to_float(&data[132+offset]) * 0.1f;
+  temp_param_value=int16_to_float(&data[132+offset]) / 10.0f;
+  this->temperature_max_ = std::max(this->temperature_max_, temp_param_value);
   this->publish_state_(this->temperatures_[1].temperature_sensor_,temp_param_value);
 
   // 134 [160=134+26]  2   0xD2        Alarms      bit
@@ -804,25 +1185,15 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // AlarmChOCP                  64  (0:normal | 1:alarm)
   // AlarmChSCP                  128 (0:normal | 1:alarm)
   if (frame_version == FRAME_VERSION_JK02_32S) {
-    this->battery_total_alarms_count_ = 0;
-    this->battery_total_alarms_active_ = 0;
-    this->publish_alarm_state_(this->alarm_wireres_binary_sensor_, this->check_bit_of_byte_(data[134], 0));
-    this->publish_alarm_state_(this->alarm_mosotp_binary_sensor_, this->check_bit_of_byte_(data[134], 1));
-    this->publish_alarm_state_(this->alarm_cellquantity_binary_sensor_, this->check_bit_of_byte_(data[134], 2));
-    this->publish_alarm_state_(this->alarm_cursensorerr_binary_sensor_, this->check_bit_of_byte_(data[134], 3));
-    this->publish_alarm_state_(this->alarm_cellovp_binary_sensor_, this->check_bit_of_byte_(data[134], 4));
-    this->publish_alarm_state_(this->alarm_batovp_binary_sensor_, this->check_bit_of_byte_(data[134], 5));
-    this->publish_alarm_state_(this->alarm_chocp_binary_sensor_, this->check_bit_of_byte_(data[134], 6));
-    this->publish_alarm_state_(this->alarm_chscp_binary_sensor_, this->check_bit_of_byte_(data[134], 7));
 
-    /*    ESP_LOGI(TAG, "alarm_WireRes_binary_sensor_:                  %d", this->check_bit_of_byte_(data[134], 0));
-        ESP_LOGI(TAG, "alarm_MosOTP_binary_sensor_:                   %d", this->check_bit_of_byte_(data[134], 1));
-        ESP_LOGI(TAG, "alarm_CellQuantity_binary_sensor_:             %d", this->check_bit_of_byte_(data[134], 2));
-        ESP_LOGI(TAG, "alarm_CurSensorErr_binary_sensor_:             %d", this->check_bit_of_byte_(data[134], 3));
-        ESP_LOGI(TAG, "alarm_CellOVP_binary_sensor_:                  %d", this->check_bit_of_byte_(data[134], 4));
-        ESP_LOGI(TAG, "alarm_BatOVP_binary_sensor_:                   %d", this->check_bit_of_byte_(data[134], 5));
-        ESP_LOGI(TAG, "alarm_ChOCP_binary_sensor_:                    %d", this->check_bit_of_byte_(data[134], 6));
-        ESP_LOGI(TAG, "alarm_ChSCP_binary_sensor_:                    %d", this->check_bit_of_byte_(data[134], 7));*/
+    /*    ESP_LOGI(TAG, "alarm_WireRes_binary_sensor_:                  %d", this->check_bit_of_byte_(data[134 + offset], 0));
+        ESP_LOGI(TAG, "alarm_MosOTP_binary_sensor_:                   %d", this->check_bit_of_byte_(data[134 + offset], 1));
+        ESP_LOGI(TAG, "alarm_CellQuantity_binary_sensor_:             %d", this->check_bit_of_byte_(data[134 + offset], 2));
+        ESP_LOGI(TAG, "alarm_CurSensorErr_binary_sensor_:             %d", this->check_bit_of_byte_(data[134 + offset], 3));
+        ESP_LOGI(TAG, "alarm_CellOVP_binary_sensor_:                  %d", this->check_bit_of_byte_(data[134 + offset], 4));
+        ESP_LOGI(TAG, "alarm_BatOVP_binary_sensor_:                   %d", this->check_bit_of_byte_(data[134 + offset], 5));
+        ESP_LOGI(TAG, "alarm_ChOCP_binary_sensor_:                    %d", this->check_bit_of_byte_(data[134 + offset], 6));
+        ESP_LOGI(TAG, "alarm_ChSCP_binary_sensor_:                    %d", this->check_bit_of_byte_(data[134 + offset], 7));*/
   }
 
 //  # Bit 0     Wire resistance                              0000 0000 0000 0001         0x0001 
@@ -854,7 +1225,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
 
   } else {
   // 134   2   0xD2 0x00              MOS Temperature       0.1          °C
-    this->publish_state_(this->temperature_powertube_sensor_, int16_to_float(&data[134+offset]) * 0.1f);    //  (float) ((int16_t) jk_get_16bit(134 + offset)) * 0.1f);
+    this->publish_state_(this->temperature_powertube_sensor_, int16_to_float(&data[134+offset]) / 10.0f);    //  (float) ((int16_t) jk_get_16bit(134 + offset)) * 0.1f);
   }
 
   // 135 [161=135+26]   2   0xD2        Alarms      bit
@@ -866,17 +1237,6 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // AlarmDchOCP                 32  (0:normal | 1:alarm)
   // AlarmDchSCP                 64  (0:normal | 1:alarm)
   // AlarmDchOTP                 128 (0:normal | 1:alarm)
-  if (frame_version == FRAME_VERSION_JK02_32S) {
-    this->publish_alarm_state_(this->alarm_chotp_binary_sensor_, this->check_bit_of_byte_(data[135], 0));
-    this->publish_alarm_state_(this->alarm_chutp_binary_sensor_, this->check_bit_of_byte_(data[135], 1));
-    this->publish_alarm_state_(this->alarm_cpuauxcommuerr_binary_sensor_, this->check_bit_of_byte_(data[135], 2));
-    this->publish_alarm_state_(this->alarm_celluvp_binary_sensor_, this->check_bit_of_byte_(data[135], 3));
-    this->publish_alarm_state_(this->alarm_batuvp_binary_sensor_, this->check_bit_of_byte_(data[135], 4));
-    this->publish_alarm_state_(this->alarm_dchocp_binary_sensor_, this->check_bit_of_byte_(data[135], 5));
-    this->publish_alarm_state_(this->alarm_dchscp_binary_sensor_, this->check_bit_of_byte_(data[135], 6));
-    this->publish_alarm_state_(this->alarm_dchotp_binary_sensor_, this->check_bit_of_byte_(data[135], 7));
-
-  }
   // 136 [162]   2   0xD2        Alarms      bit
   // AlarmChargeMOS              1   (0:normal | 1:alarm)
   // AlarmDischargeMOS           2   (0:normal | 1:alarm)
@@ -886,16 +1246,6 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // BatteryOverTemp             32  (0:normal | 1:alarm)
   // TemperatureSensorAnomaly    64  (0:normal | 1:alarm)
   // PLCModuleAnomaly            128 (0:normal | 1:alarm)
-  if (frame_version == FRAME_VERSION_JK02_32S) {
-    this->publish_alarm_state_(this->alarm_chargemos_binary_sensor_, this->check_bit_of_byte_(data[136], 0));
-    this->publish_alarm_state_(this->alarm_dischargemos_binary_sensor_, this->check_bit_of_byte_(data[136], 1));
-    this->publish_alarm_state_(this->alarm_gpsdisconneted_binary_sensor_, this->check_bit_of_byte_(data[136], 2));
-    this->publish_alarm_state_(this->alarm_modifypwdintime_binary_sensor_, this->check_bit_of_byte_(data[136], 3));
-    this->publish_alarm_state_(this->alarm_dischargeonfailed_binary_sensor_, this->check_bit_of_byte_(data[136], 4));
-    this->publish_alarm_state_(this->alarm_batteryovertemp_binary_sensor_, this->check_bit_of_byte_(data[136], 5));
-    this->publish_alarm_state_(this->alarm_temperaturesensoranomaly_binary_sensor_, this->check_bit_of_byte_(data[136], 6));
-    this->publish_alarm_state_(this->alarm_plcmoduleanomaly_binary_sensor_, this->check_bit_of_byte_(data[136], 7));
-  }
 
   if (frame_version == FRAME_VERSION_JK02_32S) {
 
@@ -904,12 +1254,11 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
     //raw_errors_bitmask = (((uint16_t(data[136 + offset]) << 0) | (uint16_t(data[137 + offset]) << 8)) << 16) | raw_errors_bitmask;
     uint32_t raw_errors_bitmask = (uint32_t(data[134 + 3 + offset])<<24) | (uint32_t(data[134 + 2 + offset])<<16) | (uint32_t(data[134 + 1 + offset])<<8) | (uint32_t(data[134 + 0 + offset])<<0);
     //ESP_LOGD(TAG, "raw_errors_bitmask: %s",uint32_to_binary(raw_errors_bitmask).c_str());
-    this->publish_state_(this->errors_bitmask_sensor_, (float) raw_errors_bitmask);
-    this->publish_state_(this->errors_text_sensor_, this->error_bits_to_string_(raw_errors_bitmask));
+    this->publish_alarms_(raw_errors_bitmask);
   }
 
   // 138 [164=138+26]  2   0x00 0x00              Balance current      0.001         A
-  this->publish_state_(this->balancing_current_sensor_, int16_to_float(&data[138+offset]) * 0.001f);
+  this->publish_state_(this->balancing_current_sensor_, int16_to_float(&data[138+offset]) / 1000.0f);
 
   // 140 [166=140+26]  1   0x00                   Balancing action                   0x00: Off
   //                                                                                 0x01: Charging balancer
@@ -924,22 +1273,27 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // ESP_LOGI(TAG, "BALANCER WORKING STATUS 140:  0x%02X", data[140 + offset]);
 
   // 141 [167=141+26]  1   0x54                   Battery capacity state of charge in   1.0           %
-  this->publish_state_(this->battery_capacity_state_of_charge_sensor_, (float) data[141 + offset]);
+  float soc = (float) data[141 + offset];
+  this->publish_state_(this->battery_capacity_state_of_charge_sensor_, soc);
+  this->soc_ok_ = !std::isnan(soc) && !std::isinf(soc) && soc >= 0.0f && soc <= 100.0f;
+  this->cellinfo_ok_ = true;
+  this->last_cellinfo_ms_ = millis();
 
   // 142 [168=142+26]  4   0x8E 0x0B 0x01 0x00    Capacity_Remain      0.001         Ah
-  this->publish_state_(this->battery_capacity_remaining_sensor_, int32_to_float(&data[142+offset]) * 0.001f);
+  this->publish_state_(this->battery_capacity_remaining_sensor_, int32_to_float(&data[142+offset]) / 1000.0f);
 
   // 146 [172=146+26]  4   0x68 0x3C 0x01 0x00    Nominal_Capacity     0.001         Ah
-  this->publish_state_(this->battery_capacity_total_settings_number_, uint32_to_float(&data[146+offset]) * 0.001f);
+  this->publish_state_(this->battery_capacity_total_settings_number_, uint32_to_float(&data[146+offset]) / 1000.0f);
 
   // 150 [176=150+26]  4   0x00 0x00 0x00 0x00    Cycle_Count          1.0
   this->publish_state_(this->charging_cycles_sensor_, uint32_to_float(&data[150+offset])); // (float) jk_get_32bit(150 + offset));
 
   // 154 [180=154+26]  4   0x3D 0x04 0x00 0x00    Cycle_Capacity       0.001         Ah
-  this->publish_state_(this->battery_capacity_total_charging_cycle_sensor_, uint32_to_float(&data[154+offset])*0.001f); //  (float) jk_get_32bit(154 + offset) * 0.001f);
+  this->publish_state_(this->battery_capacity_total_charging_cycle_sensor_, uint32_to_float(&data[154+offset]) / 1000.0f); //  (float) jk_get_32bit(154 + offset) * 0.001f);
 
   // 158 [184=158+26]  1   0x64                   SOCSOH
-  temp_param_value=uint32_to_float(&data[158+offset]);
+  // One byte: the next ones are Precharge and UserAlarm (100 % was read as 356 % while precharging)
+  temp_param_value=(float) data[158+offset];
   //ESP_LOGV(TAG, "SOCSOH: 0x%02X (always 0x64?) %f", data[158 + offset],temp_param_value);
   this->publish_state_(this->battery_soh_valuation_sensor_, temp_param_value); //  (float) jk_get_32bit(158 + offset));
 
@@ -962,6 +1316,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
 
   // 166  [192=166+26]   1   0x01                   Charging mosfet enabled                      0x00: off, 0x01: on
   this->publish_state_(this->status_charging_binary_sensor_, this->check_bit_of_byte_(data[166 + offset], 0));
+  this->switches_ = (data[166 + offset] & 1) | (data[167 + offset] & 1) << 1;
   //ESP_LOGV(TAG, "CHARGE WORKING STATUS:    0x%02X", data[166 + offset]);
   // 167  [193=167+26]  1   0x01                   Discharging mosfet enabled                   0x00: off, 0x01: on
   this->publish_state_(this->status_discharging_binary_sensor_, this->check_bit_of_byte_(data[167 + offset], 0));
@@ -1018,7 +1373,7 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   //ESP_LOGI(TAG, " BATTERY VOLTAGE 228: %f", battery_voltage);
 
   // 204 [230=204+26]    2   0x01 0xFD         230.Heating current         0.001         A
-  this->publish_state_(this->heating_current_sensor_, int16_to_float(&data[204+offset])  * 0.001f);
+  this->publish_state_(this->heating_current_sensor_, int16_to_float(&data[204+offset]) / 1000.0f);
   //ESP_LOGV(TAG, "HEATING CURRENT:  %f", int16_to_float(&data[204+offset])  * 0.001f);
 
   // 207   7   0x00 0x00 0x01 0x00 0x02 0x00 0x00
@@ -1031,9 +1386,9 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // 222 [248=222+26] 248.Temp Bat 3
   // 224 [250=224+26] 250.Temp Bat 4
   // 226 [252=226+26] 252.Temp Bat 5
-  this->publish_state_(this->temperatures_[2].temperature_sensor_, int16_to_float(&data[222+offset]) * 0.1f);
-  this->publish_state_(this->temperatures_[3].temperature_sensor_, int16_to_float(&data[224+offset]) * 0.1f);
-  this->publish_state_(this->temperatures_[4].temperature_sensor_, int16_to_float(&data[226+offset]) * 0.1f);
+  this->publish_state_(this->temperatures_[2].temperature_sensor_, int16_to_float(&data[222+offset]) / 10.0f);
+  this->publish_state_(this->temperatures_[3].temperature_sensor_, int16_to_float(&data[224+offset]) / 10.0f);
+  this->publish_state_(this->temperatures_[4].temperature_sensor_, int16_to_float(&data[226+offset]) / 10.0f);
   
   
   if (frame_version == FRAME_VERSION_JK02_32S) {
@@ -1084,20 +1439,45 @@ void JkRS485Bms::decode_jk02_cell_info_(const std::vector<uint8_t> &data) {
   // ESP_LOGI(TAG, "RUNTIME SENSOR FORMATED: %s", this->total_runtime_formatted_text_sensor_);
   //  299   1   0xCD                   CHECKSUM
 
-  if (frame_version == FRAME_VERSION_JK02_32S) {
-    this->publish_state_(this->battery_total_alarms_count_sensor_, (float) this->battery_total_alarms_count_);
-    this->publish_state_(this->battery_total_alarms_active_sensor_, (float) this->battery_total_alarms_active_);
-  }
+  this->record_sample_(this->frame_voltage_, this->last_current_, frame_soc);
   this->status_notification_received_ = true;
   this->trigger_bms2sniffer_event("WORKING ! #####",02);  
 }
 
 void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
 
+  // Highest field read below is data[286] (1 byte) - reject short/malformed frames
+  // before indexing into them instead of relying solely on the sniffer's own framing
+  // to guarantee length.
+  const size_t min_len = 287;
+  if (data.size() < min_len) {
+    ESP_LOGW(TAG, "Settings frame too short (%d bytes, need >= %d) - ignoring", data.size(), min_len);
+    return;
+  }
+
+  // See decode_jk02_cell_info_(): some damaged frames pass the 8-bit checksum. Here they would
+  // also reach the BMS, because grouped registers are written back from the values read.
+  const uint32_t frame_cells = (uint32_t) data[114] | ((uint32_t) data[115] << 8) | ((uint32_t) data[116] << 16) |
+                               ((uint32_t) data[117] << 24);
+  bool plausible = frame_cells >= 1 && frame_cells <= 32;
+  for (size_t at = 6; at <= 46; at += 4) {  // cell voltage settings, mV
+    plausible &= uint32_to_float(&data[at]) / 1000.0f <= MAX_PLAUSIBLE_CELL_VOLTAGE;
+  }
+  if (!plausible) {
+    ESP_LOGW(TAG, "BMS address %02X: impossible settings (%u cells) - frame ignored", this->address_,
+             (unsigned) frame_cells);
+    return;
+  }
+  this->settings_cell_count_ = frame_cells;
+  for (size_t i = 0; i < 34; i++) {
+    const uint8_t *raw = &data[6 + i * 4];
+    this->settings_raw_[i] = (int32_t) ((uint32_t) raw[0] | ((uint32_t) raw[1] << 8) | ((uint32_t) raw[2] << 16) |
+                                        ((uint32_t) raw[3] << 24));
+  }
 
   ESP_LOGI(TAG, "Decoding settings  frame.... [ADDRESS: %02X] %d bytes received", this->address_, data.size());
-  //ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 160).c_str());
-  //ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 160, data.size() - 160).c_str());
+  //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 160).c_str());
+  //ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 160, data.size() - 160).c_str());
 
   float temp_param_value;
 
@@ -1122,63 +1502,64 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   // 0     4   0x55 0xAA 0xEB 0x90    Header
   // 4     1   0x01                   Frame type
   // 5     1   0x4F                   Frame counter
+  // The values are divided, not multiplied by 0.001f: 90000 mA must be 90 A and not 90.00001
   // 6  [0]   4   0x58 0x02 0x00 0x00    ** [JK-PB2A16S-20P v14] VOLTAGE SMART SLEEP
-  temp_param_value = uint32_to_float(&data[6]) * 0.001f;
+  temp_param_value = uint32_to_float(&data[6]) / 1000.0f;
   //ESP_LOGV(TAG, "  Voltage Smart Sleep: %f", temp_param_value); ///(float) jk_get_32bit(6) * 0.001f);
   this->publish_state_(this->cell_smart_sleep_voltage_number_, temp_param_value);
 
   // 10 [4]   4   0x54 0x0B 0x00 0x00    Cell UVP
-  temp_param_value = uint32_to_float(&data[10]) * 0.001f;
+  temp_param_value = uint32_to_float(&data[10]) / 1000.0f;
   //ESP_LOGV(TAG, "  Cell UVP: %f V", temp_param_value); ///(float) jk_get_32bit(10) * 0.001f);
   this->publish_state_(this->cell_undervoltage_protection_number_, temp_param_value);
 
   // 14 [8]   4   0x80 0x0C 0x00 0x00    Cell UVP Recovery
-  temp_param_value = uint32_to_float(&data[14]) * 0.001f;
+  temp_param_value = uint32_to_float(&data[14]) / 1000.0f;
   //ESP_LOGV(TAG, "  Cell UVPR: %f V", temp_param_value); /// (float) jk_get_32bit(14) * 0.001f);
   this->publish_state_(this->cell_undervoltage_protection_recovery_number_, temp_param_value); /// (float) jk_get_32bit(14) * 0.001f);
 
   // 18 [12]   4   0xCC 0x10 0x00 0x00    Cell OVP
-  temp_param_value = uint32_to_float(&data[18]) * 0.001f;  
+  temp_param_value = uint32_to_float(&data[18]) / 1000.0f;  
   ///ESP_LOGV(TAG, "%02X%02X%02X%02X Cell OVP: %f V", data[18], data[19], data[20], data[21], (float) jk_get_32bit(18));
   this->publish_state_(this->cell_overvoltage_protection_number_, temp_param_value); ///(float) jk_get_32bit(18) * 0.001f);
 
   // 22 [16]   4   0x68 0x10 0x00 0x00    Cell OVP Recovery
-  temp_param_value = uint32_to_float(&data[22]) * 0.001f; 
+  temp_param_value = uint32_to_float(&data[22]) / 1000.0f; 
   //ESP_LOGI(TAG, "  Cell OVPR: %f V", temp_param_value); /// (float) jk_get_32bit(22) * 0.001f);
   this->publish_state_(this->cell_overvoltage_protection_recovery_number_, temp_param_value); ///(float) jk_get_32bit(22) * 0.001f);
 
   // 26 [20]   4   0x0A 0x00 0x00 0x00    Balance trigger voltage
-  temp_param_value = uint32_to_float(&data[26]) * 0.001f; 
+  temp_param_value = uint32_to_float(&data[26]) / 1000.0f; 
   //ESP_LOGV(TAG, "  Balance trigger voltage: %f V", temp_param_value); ///(float) jk_get_32bit(26) * 0.001f);
   this->publish_state_(this->cell_balancing_trigger_voltage_number_, temp_param_value); ///(float) jk_get_32bit(26) * 0.001f);
 
   // 30 [24]   4   0x00 0x00 0x00 0x00    ** [JK-PB2A16S-20P v14] SOC-100% VOLTAGE
-  temp_param_value = uint32_to_float(&data[30]) * 0.001f; 
+  temp_param_value = uint32_to_float(&data[30]) / 1000.0f; 
   //ESP_LOGV(TAG, "  SOC-100 VOLTAGE: %f V", temp_param_value); ///(float) jk_get_32bit(30) * 0.001f);
   this->publish_state_(this->cell_soc100_voltage_number_, temp_param_value); ///(float) jk_get_32bit(30) * 0.001f);
   
   // 34 [28]   4   0x00 0x00 0x00 0x00    ** [JK-PB2A16S-20P v14] SOC-0% VOLTAGE
-  temp_param_value = uint32_to_float(&data[34]) * 0.001f; 
+  temp_param_value = uint32_to_float(&data[34]) / 1000.0f; 
   //ESP_LOGV(TAG, "  SOC-0 VOLTAGE: %f V", temp_param_value); ///(float) jk_get_32bit(34) * 0.001f);
   this->publish_state_(this->cell_soc0_voltage_number_, temp_param_value); ///(float) jk_get_32bit(34) * 0.001f);
   
   // 38 [32]   4   0x00 0x00 0x00 0x00    ** [JK-PB2A16S-20P v14] VOLTAGE CELL REQUEST CHARGE VOLTAGE [RCV]
-  temp_param_value = uint32_to_float(&data[38]) * 0.001f; 
+  temp_param_value = uint32_to_float(&data[38]) / 1000.0f; 
   //ESP_LOGV(TAG, "  CELL REQUEST CHARGE VOLTAGE [RCV]: %f V", temp_param_value); ///(float) jk_get_32bit(38) * 0.001f);
   this->publish_state_(this->cell_request_charge_voltage_number_, temp_param_value); ///(float) jk_get_32bit(38) * 0.001f);
   
   // 42 [36]   4   0x00 0x00 0x00 0x00    ** [JK-PB2A16S-20P v14] VOLTAGE CELL REQUEST FLOAT VOLTAGE
-  temp_param_value = uint32_to_float(&data[42]) * 0.001f; 
+  temp_param_value = uint32_to_float(&data[42]) / 1000.0f; 
   //ESP_LOGV(TAG, "  CELL REQUEST FLOAT VOLTAGE [RFV]: %f V", temp_param_value); ///(float) jk_get_32bit(42) * 0.001f);
   this->publish_state_(this->cell_request_float_voltage_number_, temp_param_value); ///(float) jk_get_32bit(42) * 0.001f);
   
   // 46 [40]   4   0xF0 0x0A 0x00 0x00    Power off voltage
-  temp_param_value = uint32_to_float(&data[46]) * 0.001f;   
+  temp_param_value = uint32_to_float(&data[46]) / 1000.0f;   
   //ESP_LOGV(TAG, "  Sys Power off voltage: %f V", temp_param_value); ///(float) jk_get_32bit(46) * 0.001f);
   this->publish_state_(this->cell_power_off_voltage_number_, temp_param_value); ///(float) jk_get_32bit(46) * 0.001f);
 
   // 50 [44]   4   0xA8 0x61 0x00 0x00    Max. charge current                 CurBatCOC
-  temp_param_value = uint32_to_float(&data[50]) * 0.001f;     
+  temp_param_value = uint32_to_float(&data[50]) / 1000.0f;     
   //ESP_LOGV(TAG, "  Max. charging current: %f A", temp_param_value); ///(float) jk_get_32bit(50) * 0.001f);
   this->publish_state_(this->max_charging_current_number_, temp_param_value); ///(float) jk_get_32bit(50) * 0.001f);
 
@@ -1201,7 +1582,7 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   // 02.10.10.    38.00.      02.04.             00.00.04.4C.         30.AC.          (044C=1100)
 
 
-  temp_param_value = uint32_to_float(&data[62]) * 0.001f;   
+  temp_param_value = uint32_to_float(&data[62]) / 1000.0f;   
   //ESP_LOGV(TAG, "  Max. discharging current: %f A", temp_param_value); ///(float) jk_get_32bit(62) * 0.001f);
   this->publish_state_(this->max_discharging_current_number_, temp_param_value); ///(float) jk_get_32bit(62) * 0.001f);
 
@@ -1222,49 +1603,53 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->short_circuit_protection_recovery_delay_number_, temp_param_value); ///(float) jk_get_32bit(74) * 0.001f);
 
   // 78 [72]   4   0xD0 0x07 0x00 0x00    Max balance current
-  temp_param_value = uint32_to_float(&data[78]) * 0.001f;   
+  temp_param_value = uint32_to_float(&data[78]) / 1000.0f;   
   //ESP_LOGV(TAG, "  Max. balance current: %f A", temp_param_value); ///(float) jk_get_32bit(78) * 0.001f);
   this->publish_state_(this->max_balancing_current_number_, temp_param_value); ///(float) jk_get_32bit(78) * 0.001f);
 
   // 82 [76]   4   0xBC 0x02 0x00 0x00    Charge OTP                          TMPBatCOT        Charging Over Temperature Protection
-  temp_param_value=int32_to_float(&data[82])*0.1f;
+  temp_param_value=int32_to_float(&data[82]) / 10.0f;
   //ESP_LOGV(TAG, "  Charging OTP: %f °C", temp_param_value);
   this->publish_state_(this->charging_overtemperature_protection_number_, temp_param_value);
   
   // 86 [80]   4   0x58 0x02 0x00 0x00    Charge OTP Recovery                 TMPBatCOTPR      Charging Over Temperature Protection Recovery
-  temp_param_value=int32_to_float(&data[86])*0.1f;
+  temp_param_value=int32_to_float(&data[86]) / 10.0f;
   //ESP_LOGV(TAG, "  Charge OTP recovery: %f °C", temp_param_value);
   this->publish_state_(this->charging_overtemperature_protection_recovery_number_, temp_param_value);
 
   // 90 [84]    4   0xBC 0x02 0x00 0x00    Discharge OTP                       TMPBatDcOT
-  temp_param_value=int32_to_float(&data[90])*0.1f;
+  temp_param_value=int32_to_float(&data[90]) / 10.0f;
   //ESP_LOGV(TAG, "  Discharge OTP: %f °C", temp_param_value);
   this->publish_state_(this->discharging_overtemperature_protection_number_, temp_param_value);
 
   // 94 [88]    4   0x58 0x02 0x00 0x00    Discharge OTP Recovery              TMPBatDcOTPR
-  temp_param_value=int32_to_float(&data[94])*0.1f;
+  temp_param_value=int32_to_float(&data[94]) / 10.0f;
   //ESP_LOGV(TAG, "  Discharge OTP recovery: %f °C", temp_param_value);
   this->publish_state_(this->discharging_overtemperature_protection_recovery_number_, temp_param_value);
 
   // 98 [92]   4   0x38 0xFF 0xFF 0xFF    Charge UTP                          TMPBatCUT        Charging Low Temperature Protection
-  temp_param_value=int32_to_float(&data[98])*0.1f;
+  temp_param_value=int32_to_float(&data[98]) / 10.0f;
   //ESP_LOGI(TAG, "  Charge UTP: %f °C", temp_param_value);
   this->publish_state_(this->charging_lowtemperature_protection_number_, temp_param_value);
 
   // 102 [96]   4   0x9C 0xFF 0xFF 0xFF    Charge UTP Recovery                 TMPBatCUTPR      Charging Low Temperature Protection Recovery
-  temp_param_value=int32_to_float(&data[102])*0.1f;
+  temp_param_value=int32_to_float(&data[102]) / 10.0f;
   //ESP_LOGI(TAG, "  Charge UTP recovery: %f °C", temp_param_value);
   this->publish_state_(this->charging_lowtemperature_protection_recovery_number_,temp_param_value);
 
   // 106 [100]  4   0x84 0x03 0x00 0x00    MOS OTP                             TMPMosOT         MOS Overtemperature Protection
-  temp_param_value=int32_to_float(&data[106])*0.1f;
+  temp_param_value=int32_to_float(&data[106]) / 10.0f;
   //ESP_LOGI(TAG, "  MOS OTP: %f °C", temp_param_value);
   this->publish_state_(this->mos_overtemperature_protection_number_, temp_param_value);
+  // powertube_temperature_protection_sensor_ is a read-only mirror of the same
+  // value (kept as a plain sensor, e.g. for HA history graphing) - see issue #51.
+  this->publish_state_(this->powertube_temperature_protection_sensor_, temp_param_value);
 
   // 110 [104]   4   0xBC 0x02 0x00 0x00    MOS OTP Recovery
-  temp_param_value=int32_to_float(&data[110])*0.1f;
+  temp_param_value=int32_to_float(&data[110]) / 10.0f;
   //ESP_LOGI(TAG, "  MOS OTP recovery: %f °C", temp_param_value);
   this->publish_state_(this->mos_overtemperature_protection_recovery_number_, temp_param_value);
+  this->publish_state_(this->powertube_temperature_protection_recovery_sensor_, temp_param_value);
 
   // 114 [108]  4   0x0D 0x00 0x00 0x00    cell count settings
   temp_param_value=uint32_to_float(&data[114]);  
@@ -1282,7 +1667,7 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->discharging_switch_, (bool) data[122]);
 
   // 126 [120 = 0x78]  4   0x01 0x00 0x00 0x00    Balancer switch
-  ESP_LOGI(TAG, "  Balancer switch: %s", ((bool) data[126]) ? "on" : "off");
+  ESP_LOGV(TAG, "  Balancer switch: %s", ((bool) data[126]) ? "on" : "off");
   // 02.10.10.78.00.02.04.00.00.00.00.37.A9
   // 02.10.10.78.00.02.04.00.00.00.01.F6.69.
   ESP_LOGV(TAG, " [0x%02X]* balancer_switch_                                     is byte %02X address %p",this->address_,(data[126]),(void *) this->balancer_switch_);
@@ -1294,12 +1679,12 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
 
   // 134 [128] 4   0xDC 0x05 0x00 0x00    SCP DELAY (us)
   // ESP_LOGI(TAG, "  SCP DELAY: %f us", (float) jk_get_32bit(134) * 0.001f);
-  temp_param_value=uint32_to_float(&data[134])*0.001f;   
+  temp_param_value=uint32_to_float(&data[134]);  // us, not scaled   
   this->publish_state_(this->short_circuit_protection_delay_number_, temp_param_value); ///(float) jk_get_32bit(134) * 0.001f);
 
   // 138 [132]  4   0xE4 0x0C 0x00 0x00    Start balance voltage
   // ESP_LOGI(TAG, "  Start balance voltage: %f V", (float) jk_get_32bit(138) * 0.001f);
-  temp_param_value=uint32_to_float(&data[138])*0.001f;     
+  temp_param_value=uint32_to_float(&data[138]) / 1000.0f;     
   this->publish_state_(this->cell_balancing_starting_voltage_number_, temp_param_value); ///(float) jk_get_32bit(138) * 0.001f);
 
   // 142   4   0x00 0x00 0x00 0x00
@@ -1353,7 +1738,7 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   // 274 [268]  4   0x00 0x00 0x00 0x00    TIMProdischarge: Discharge pre-charging time
   // ESP_LOGI(TAG, "         274: %02X%02X%02X%02X",data[274],data[275],data[276],data[277]);
   temp_param_value=uint32_to_float(&data[274]);   
-  ESP_LOGI(TAG, "  Precharging time from discharged: %f s", temp_param_value); ///(float) ((int32_t) jk_get_32bit(274)));
+  ESP_LOGV(TAG, "  Precharging time from discharged: %f s", temp_param_value); ///(float) ((int32_t) jk_get_32bit(274)));
   this->publish_state_(this->precharging_time_from_discharge_number_, temp_param_value); ///(float) ((int32_t) jk_get_32bit(274)));  
 
   // 278   4   0x00 0x00 0x00 0x00  //60 e3 16 00          10023c3218feffffffbfe90102000000000001
@@ -1371,6 +1756,9 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   //    bit7: disable_pcl_module_switch_ENABLED      128
   //ESP_LOGI(TAG, "  Before binary 0 -------------------------------------------------------------------------------------------"); 
   bool value_tmp;
+
+  this->switches_register_raw_ = (uint16_t) data[282] | ((uint16_t) data[283] << 8);
+  this->watch_settings_();
 
   value_tmp=this->check_bit_of_byte_(data[282], 0); 
   ESP_LOGV(TAG, "[0x%02X]* heating_switch_                      is bit 0 of 0x%02X is %02X address %p",this->address_,data[282],value_tmp,(void *) this->heating_switch_);    
@@ -1443,17 +1831,82 @@ void JkRS485Bms::decode_jk02_settings_(const std::vector<uint8_t> &data) {
   // 294   4   0x00 0x00 0x00 0x00
   // 298   1   0x00
   // 299   1   0x40                   CHECKSUM
+  this->settings_ok_ = true;
+  this->last_settings_ms_ = millis();
+  this->cellinfo_ok_ = false;
+  this->voltage_ok_ = false;
+  this->soc_ok_ = false;
   this->trigger_bms2sniffer_event("WORKING ! #####",01);  
+}
+
+void JkRS485Bms::setup() {
+  // Force explicit offline state at boot until valid frames arrive.
+  this->offline_published_ = true;
+  this->publish_state_(this->status_online_binary_sensor_, false);
+  this->publish_state_(this->errors_text_sensor_, "Offline");
+  this->publish_state_(this->errors_bitmask_hex_text_sensor_, "Offline");
+  if (this->measures_connections_()) {
+    this->cell_extra_resistance_pref_ =
+        global_preferences->make_preference<CellExtraResistance::Saved>(0x4A4B5200UL + this->address_, true);
+    CellExtraResistance::Saved saved{};
+    if (this->cell_extra_resistance_pref_.load(&saved) && this->cell_extra_resistance_.restore(saved)) {
+      this->cell_extra_resistance_saved_weight_ = saved.weight;
+      ESP_LOGI(TAG, "BMS address %02X: measurement of the connections restored", this->address_);
+    }
+  }
+  if (this->last_incident_text_sensor_ != nullptr) {
+    this->incidents_.reset(new IncidentRecorder());  // NOLINT(cppcoreguidelines-owning-memory)
+    std::unique_ptr<IncidentRecorder::Record> saved(new IncidentRecorder::Record());
+    uint32_t last = 0;
+    for (uint8_t i = 0; i < INCIDENTS; i++) {
+      this->incident_prefs_[i] =
+          global_preferences->make_preference<IncidentRecorder::Record>(0x4A4B5400UL + this->address_ * 16 + i, true);
+      if (this->incident_prefs_[i].load(saved.get()) && saved->valid() && saved->number > last)
+        last = saved->number;
+    }
+    if (last > 0 && this->incident_prefs_[last % INCIDENTS].load(saved.get())) {
+      this->incidents_->set_last_number(last);
+      this->publish_incident_(*saved);
+    } else {
+      this->publish_state_(this->last_incident_text_sensor_, "None");
+    }
+  }
+  if (this->settings_changed_text_sensor_ != nullptr) {
+    this->settings_pref_ = global_preferences->make_preference<SavedSettings>(0x4A4B5300UL + this->address_, true);
+    if (!this->settings_pref_.load(&this->settings_saved_)) {
+      // A copy without the times, of a previous version, is still good
+      struct {
+        uint32_t version;
+        int32_t value[SETTING_TIMES];
+      } previous{};
+      auto pref = global_preferences->make_preference<decltype(previous)>(0x4A4B5300UL + this->address_, true);
+      this->settings_saved_ = {};
+      if (pref.load(&previous) && previous.version == SETTINGS_VERSION) {
+        this->settings_saved_.version = SETTINGS_VERSION;
+        std::copy(std::begin(previous.value), std::end(previous.value), this->settings_saved_.value);
+      }
+      this->settings_saved_.value[SETTING_TIMES] = SETTING_UNKNOWN;
+    }
+  }
 }
 
 void JkRS485Bms::update() { this->track_status_online_(); }
 
 void JkRS485Bms::decode_device_info_(const std::vector<uint8_t> &data) {
 
+  // Highest field read below is data[267] (1 byte) - reject short/malformed frames
+  // before indexing into them. This also protects the jk_hex_dump() calls just
+  // below, where `data.size() - 160` would underflow (data.size() is unsigned) on a
+  // frame shorter than 160 bytes and pass a huge length into the formatter.
+  const size_t min_len = 268;
+  if (data.size() < min_len) {
+    ESP_LOGW(TAG, "Device info frame too short (%d bytes, need >= %d) - ignoring", data.size(), min_len);
+    return;
+  }
 
   ESP_LOGI(TAG, "Device info frame (%d bytes) received", data.size());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front(), 160).c_str());
-  ESP_LOGVV(TAG, "  %s", format_hex_pretty(&data.front() + 160, data.size() - 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front(), 160).c_str());
+  ESP_LOGVV(TAG, "  %s", jk_hex_dump(&data.front() + 160, data.size() - 160).c_str());
 
   // JK04 (JK-B2A16S v3) response example:
   //
@@ -1539,69 +1992,150 @@ void JkRS485Bms::decode_device_info_(const std::vector<uint8_t> &data) {
   this->publish_state_(this->uart1_protocol_number_sensor_, (uint8_t) data[178]);
   this->publish_state_(this->uart2_protocol_number_sensor_, (uint8_t) data[212]);
 
-  this->publish_state_(this->cell_request_charge_voltage_time_number_, (float) data[266]*0.1f);
-  this->publish_state_(this->cell_request_float_voltage_time_number_, (float) data[267]*0.1f);
+  // Both times share a register, so changing one writes the other back as read here. A damaged
+  // frame can pass the 8-bit sum: a new value must be read twice in a row, unless it is the one
+  // just written.
+  const uint16_t times = (uint16_t) ((uint16_t) data[266] << 8 | data[267]);
+  const bool confirmed = (this->device_info_ok_ && times == this->times_register_raw_) ||
+                         (this->times_expected_ && times == this->times_register_expected_);
+  if (!confirmed) {
+    ESP_LOGD(TAG, "New charge/float times 0x%04X from address %02X, reading them again", times, this->address_);
+    this->times_register_expected_ = times;
+    this->times_expected_ = true;
+    if (this->parent_ != nullptr)
+      this->parent_->request_device_info(this->address_);
+    return;
+  }
 
+  this->publish_state_(this->cell_request_charge_voltage_time_number_, (float) data[266] / 10.0f);
+  this->publish_state_(this->cell_request_float_voltage_time_number_, (float) data[267] / 10.0f);
+
+  this->times_register_raw_ = times;
+  this->device_info_ok_ = true;
   this->trigger_bms2sniffer_event("WORKING ! #####",03);  
 }
 
 void JkRS485Bms::track_status_online_() {
-  if (this->no_response_count_ < MAX_NO_RESPONSE_COUNT) {
-    this->no_response_count_++;
-    //ESP_LOGD(TAG, "  ######################################################################################## NO RESPONSE [0x%02X] count:%02d ",this->address_,this->no_response_count_);
-  } else {  
-      if (this->no_response_count_ == MAX_NO_RESPONSE_COUNT) {
-        this->publish_device_unavailable_();
-      }
-      this->no_response_count_++;  
+  if (this->last_response_ms_ == 0) {
+    return;
+  }
+
+  const uint32_t now = millis();
+  // Without the offline_timeout option it follows update_interval, but never below
+  // OFFLINE_TIMEOUT_MIN_MS: with many BMSs each one is only polled every few seconds.
+  const uint32_t offline_timeout =
+      this->offline_timeout_ > 0 ? this->offline_timeout_
+                                 : std::max(MAX_NO_RESPONSE_COUNT * this->get_update_interval(), OFFLINE_TIMEOUT_MIN_MS);
+  // An online BMS must keep sending valid cell info: settings frames alone, or cell info
+  // that is always rejected, would leave old voltages and currents in use.
+  const bool stale = this->online_ ? (now - this->last_cellinfo_ms_) > offline_timeout
+                                   : (now - this->last_response_ms_) > offline_timeout && !this->offline_published_;
+  if (stale) {
+    ESP_LOGW(TAG, "===== [BMS 0x%02X] OFFLINE: no valid data for %u s =====", this->address_,
+             (unsigned) (offline_timeout / 1000));
+    if (this->online_)
+      this->incident_(IncidentRecorder::NO_ANSWER);
+    this->online_ = false;
+    this->publish_device_unavailable_();
+    this->offline_published_ = true;
   }
 }
 
 void JkRS485Bms::reset_status_online_tracker_() {
   this->no_response_count_ = 0;
+  this->offline_published_ = false;
+  // Called on every complete frame: only report the actual change
+  if (!this->online_) {
+    this->online_ = true;
+    ESP_LOGI(TAG, "===== [BMS 0x%02X] OFFLINE -> ONLINE | V=%f SOC=%f cells_real=%f cells_cfg=%f =====",
+             this->address_,
+             this->battery_voltage_sensor_ ? this->battery_voltage_sensor_->state : NAN,
+             this->battery_capacity_state_of_charge_sensor_ ? this->battery_capacity_state_of_charge_sensor_->state : NAN,
+             this->cell_count_real_sensor_ ? this->cell_count_real_sensor_->state : NAN,
+             this->cell_count_settings_number_ ? this->cell_count_settings_number_->state : NAN);
+  }
   this->publish_state_(this->status_online_binary_sensor_, true);
 }
 
 void JkRS485Bms::publish_device_unavailable_() {
 
 
-    this->publish_state_(status_online_binary_sensor_, NAN);
-    this->publish_state_(status_balancing_binary_sensor_, NAN);
-    this->publish_state_(status_precharging_binary_sensor_, NAN);  
-    this->publish_state_(status_charging_binary_sensor_, NAN);
-    this->publish_state_(status_discharging_binary_sensor_, NAN);
-    this->publish_state_(status_heating_binary_sensor_, NAN);
+    this->invalidate_state_(status_balancing_binary_sensor_);
+    this->invalidate_state_(status_precharging_binary_sensor_);  
+    this->invalidate_state_(status_charging_binary_sensor_);
+    this->invalidate_state_(status_discharging_binary_sensor_);
+    this->invalidate_state_(status_heating_binary_sensor_);
 
-    this->publish_state_(alarm_wireres_binary_sensor_, NAN);
-    this->publish_state_(alarm_mosotp_binary_sensor_, NAN);
-    this->publish_state_(alarm_cellquantity_binary_sensor_, NAN);
-    this->publish_state_(alarm_cursensorerr_binary_sensor_, NAN);
-    this->publish_state_(alarm_cellovp_binary_sensor_, NAN);
-    this->publish_state_(alarm_batovp_binary_sensor_, NAN);
-    this->publish_state_(alarm_chocp_binary_sensor_, NAN);
-    this->publish_state_(alarm_chscp_binary_sensor_, NAN);
-    this->publish_state_(alarm_chotp_binary_sensor_, NAN);
-    this->publish_state_(alarm_chutp_binary_sensor_, NAN);
-    this->publish_state_(alarm_cpuauxcommuerr_binary_sensor_, NAN);
-    this->publish_state_(alarm_celluvp_binary_sensor_, NAN);
-    this->publish_state_(alarm_batuvp_binary_sensor_, NAN);
-    this->publish_state_(alarm_dchocp_binary_sensor_, NAN);
-    this->publish_state_(alarm_dchscp_binary_sensor_, NAN);
-    this->publish_state_(alarm_dchotp_binary_sensor_, NAN);
-    this->publish_state_(alarm_chargemos_binary_sensor_, NAN);
-    this->publish_state_(alarm_dischargemos_binary_sensor_, NAN);
-    this->publish_state_(alarm_gpsdisconneted_binary_sensor_, NAN);
-    this->publish_state_(alarm_modifypwdintime_binary_sensor_, NAN);
-    this->publish_state_(alarm_dischargeonfailed_binary_sensor_, NAN);
-    this->publish_state_(alarm_batteryovertemp_binary_sensor_, NAN);
-    this->publish_state_(alarm_temperaturesensoranomaly_binary_sensor_, NAN);
-    this->publish_state_(alarm_plcmoduleanomaly_binary_sensor_, NAN);
-    this->publish_state_(alarm_mostempsensorabsent_binary_sensor_, NAN);
-    this->publish_state_(alarm_battempsensor1absent_binary_sensor_, NAN);
-    this->publish_state_(alarm_battempsensor2absent_binary_sensor_, NAN);
-    this->publish_state_(alarm_battempsensor3absent_binary_sensor_, NAN);
-    this->publish_state_(alarm_battempsensor4absent_binary_sensor_, NAN);
-    this->publish_state_(alarm_battempsensor5absent_binary_sensor_, NAN); 
+    this->invalidate_state_(alarm_wireres_binary_sensor_);
+    this->invalidate_state_(alarm_mosotp_binary_sensor_);
+    this->invalidate_state_(alarm_cellquantity_binary_sensor_);
+    this->invalidate_state_(alarm_cursensorerr_binary_sensor_);
+    this->invalidate_state_(alarm_cellovp_binary_sensor_);
+    this->invalidate_state_(alarm_batovp_binary_sensor_);
+    this->invalidate_state_(alarm_chocp_binary_sensor_);
+    this->invalidate_state_(alarm_chscp_binary_sensor_);
+    this->invalidate_state_(alarm_chotp_binary_sensor_);
+    this->invalidate_state_(alarm_chutp_binary_sensor_);
+    this->invalidate_state_(alarm_cpuauxcommuerr_binary_sensor_);
+    this->invalidate_state_(alarm_celluvp_binary_sensor_);
+    this->invalidate_state_(alarm_batuvp_binary_sensor_);
+    this->invalidate_state_(alarm_dchocp_binary_sensor_);
+    this->invalidate_state_(alarm_dchscp_binary_sensor_);
+    this->invalidate_state_(alarm_dchotp_binary_sensor_);
+    this->invalidate_state_(alarm_chargemos_binary_sensor_);
+    this->invalidate_state_(alarm_dischargemos_binary_sensor_);
+    this->invalidate_state_(alarm_gpsdisconneted_binary_sensor_);
+    this->invalidate_state_(alarm_modifypwdintime_binary_sensor_);
+    this->invalidate_state_(alarm_dischargeonfailed_binary_sensor_);
+    this->invalidate_state_(alarm_batteryovertemp_binary_sensor_);
+    this->invalidate_state_(alarm_temperaturesensoranomaly_binary_sensor_);
+    this->invalidate_state_(alarm_plcmoduleanomaly_binary_sensor_);
+    this->invalidate_state_(alarm_mostempsensorabsent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor1absent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor2absent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor3absent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor4absent_binary_sensor_);
+    this->invalidate_state_(alarm_battempsensor5absent_binary_sensor_); 
+
+  this->charge_overcurrent_.reset();
+  this->discharge_overcurrent_.reset();
+  this->overcurrent_left_ = NAN;
+  this->overcurrent_published_ = this->overcurrent_warning_ = false;
+  this->publish_state_(this->overcurrent_time_left_sensor_, NAN);
+  this->invalidate_state_(this->overcurrent_warning_binary_sensor_);
+  this->incident_known_ = false;
+  this->settings_changed_ = this->settings_different_ = "";
+  this->publish_state_(this->settings_changed_text_sensor_, "Offline");
+  this->publish_state_(this->settings_different_text_sensor_, "Offline");
+  // Read twice again before comparing them
+  this->settings_steady_ok_ = this->settings_read_once_ = false;
+  this->settings_ok_ = false;
+  this->device_info_ok_ = false;
+  this->times_expected_ = false;
+  this->cellinfo_ok_ = false;
+  this->voltage_ok_ = false;
+  this->soc_ok_ = false;
+  this->last_settings_ms_ = 0;
+  this->last_cellinfo_ms_ = 0;
+  this->settings_cell_count_ = 0;
+
+  // These used to keep their last value while the BMS was offline
+  for (auto &temperature : this->temperatures_) {
+    this->publish_state_(temperature.temperature_sensor_, NAN);
+  }
+  this->publish_state_(heating_current_sensor_, NAN);
+  this->publish_state_(emergency_time_countdown_sensor_, NAN);
+  this->publish_state_(battery_total_alarms_count_sensor_, NAN);
+  this->publish_state_(battery_total_alarms_active_sensor_, NAN);
+  this->publish_state_(cell_undervoltage_protection_release_time_sensor_, NAN);
+  this->publish_state_(cell_overvoltage_protection_release_time_sensor_, NAN);
+  this->publish_state_(charging_overcurrent_protection_release_time_sensor_, NAN);
+  this->publish_state_(charging_short_circuit_protection_release_time_sensor_, NAN);
+  this->publish_state_(discharging_overcurrent_protection_release_time_sensor_, NAN);
+  this->publish_state_(discharging_short_circuit_protection_release_time_sensor_, NAN);
+  this->publish_state_(smart_sleep_time_sensor_, NAN);
+  this->publish_state_(cell_soc100_voltage_number_, NAN);
+  this->publish_state_(cell_soc0_voltage_number_, NAN);
 
   this->publish_state_(cell_smart_sleep_voltage_number_, NAN);
   this->publish_state_(cell_undervoltage_protection_number_, NAN);
@@ -1638,11 +2172,23 @@ void JkRS485Bms::publish_device_unavailable_() {
   
   this->publish_state_(status_online_binary_sensor_, false);
   this->publish_state_(errors_text_sensor_, "Offline");
+  this->publish_state_(errors_bitmask_hex_text_sensor_, "Offline");
   this->publish_state_(cell_count_real_sensor_, NAN);
   this->publish_state_(cell_voltage_min_sensor_, NAN);
   this->publish_state_(cell_voltage_max_sensor_, NAN);
   this->publish_state_(cell_voltage_min_cell_number_sensor_, NAN);
   this->publish_state_(cell_voltage_max_cell_number_sensor_, NAN);
+  this->publish_state_(cell_resistance_min_sensor_, NAN);
+  this->publish_state_(cell_resistance_max_sensor_, NAN);
+  this->publish_state_(cell_resistance_min_cell_number_sensor_, NAN);
+  this->publish_state_(cell_resistance_max_cell_number_sensor_, NAN);
+  this->cell_extra_resistance_.pause();
+  this->cell_extra_resistance_published_ = millis() - 60000;  // published again as soon as it is back
+  this->publish_cell_extra_resistance_(false);
+  this->publish_state_(battery_capacity_state_of_charge_sensor_, NAN);
+  this->publish_state_(battery_soh_valuation_sensor_, NAN);
+  this->publish_state_(balancing_current_sensor_, NAN);
+  this->publish_state_(balancing_direction_sensor_, NAN);
   this->publish_state_(cell_delta_voltage_sensor_, NAN);
   this->publish_state_(cell_average_voltage_sensor_, NAN);
   this->publish_state_(temperature_powertube_sensor_, NAN);
@@ -1701,6 +2247,7 @@ void JkRS485Bms::publish_device_unavailable_() {
 
   for (auto &cell : this->cells_) {
     this->publish_state_(cell.cell_voltage_sensor_, NAN);
+    this->publish_state_(cell.cell_resistance_sensor_, NAN);
   }
 
 
@@ -1714,6 +2261,15 @@ void JkRS485Bms::publish_state_(binary_sensor::BinarySensor *binary_sensor, cons
     return;
 
   binary_sensor->publish_state(state);
+}
+
+// Clears the state: has_state() becomes false and Home Assistant shows "unknown".
+// Publishing false would report "no alarm" for a BMS nobody is hearing from.
+void JkRS485Bms::invalidate_state_(binary_sensor::BinarySensor *binary_sensor) {
+  if (binary_sensor == nullptr)
+    return;
+
+  binary_sensor->invalidate_state();
 }
 
 //void JkRS485Bms::publish_state_(sensor::Sensor *sensor, float value) {
@@ -1734,8 +2290,14 @@ void JkRS485Bms::publish_state_(sensor::Sensor *sensor, float value) {
 
   ESP_LOGVV(TAG, "Debug point 101 (--> %f)", value);
 
-  if (std::isnan(value) || std::isinf(value)) {
-    ESP_LOGW("JkRS485Bms", "Sensor is invalid NaN or infinite.");
+  // NaN is the deliberate "unavailable" sentinel used throughout this component
+  // (see publish_device_unavailable_()) and must reach sensor->publish_state()
+  // like it already does for JkRS485BmsNumber - blocking it here silently turned
+  // every publish_state_(..._sensor_, NAN) call into a no-op, so disconnected
+  // sensors froze at their last real value instead of going "unavailable".
+  // Infinity is never an intentional value in this component, so still reject it.
+  if (std::isinf(value)) {
+    ESP_LOGW("JkRS485Bms", "Sensor value is infinite, not publishing.");
     return;
   }
   ESP_LOGVV(TAG, "Debug point 102 (--> %f)", value);
@@ -1751,37 +2313,13 @@ void JkRS485Bms::publish_state_(sensor::Sensor *sensor, float value) {
 
 
 void JkRS485Bms::publish_state_(JkRS485BmsSwitch *obj, const bool &state) {
-  if (obj == nullptr) {
-    ESP_LOGVV(TAG, "Object is nullptr");
-    return;
-  }
-
-  const size_t free_heap = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-
-  if (reinterpret_cast<uintptr_t>(obj) > 0x3f000000) {
-    ESP_LOGV(TAG, "       ]* Publishing state %d for object with address %p [%f] %s", state, (void*)obj, ((float)free_heap/1024), obj->get_name().c_str());
+  if (obj != nullptr)
     obj->publish_state(state);
-    ESP_LOGV(TAG, "  --------------------------------------- PUBLISHED     0x%02X publish_state(state) of %s", reinterpret_cast<uintptr_t>(obj), obj->get_name().c_str());
-  } else {
-    ESP_LOGE(TAG, "  NOT PUBLISHED, because object changed its pointer ?? ---------]* 0x%02X", reinterpret_cast<uintptr_t>(obj));
-  }
 }
 
 void JkRS485Bms::publish_state_(JkRS485BmsNumber *number, float value) {
-  if (number == nullptr) {
-    ESP_LOGVV(TAG, "Object is nullptr");
-    return;
-  }
-
-  const size_t free_heap = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
-
-  if (reinterpret_cast<uintptr_t>(number) > 0x3f000000) {
-    ESP_LOGV(TAG, "       ]* Publishing state %f for object with address %p [%f] %s", value, (void*)number, ((float)free_heap/1024), number->get_name().c_str());
+  if (number != nullptr)
     number->publish_state(value);
-    ESP_LOGV(TAG, "  --------------------------------------- PUBLISHED     0x%02X publish_state(state) of %s", reinterpret_cast<uintptr_t>(number), number->get_name().c_str());
-  } else {
-    ESP_LOGE(TAG, "  NOT PUBLISHED, because object changed its pointer ?? ---------]* 0x%02X", reinterpret_cast<uintptr_t>(number));
-  }
 }
 
 //bool JkRS485Bms::write_register(uint8_t address, uint32_t value, uint8_t length) {
@@ -1809,26 +2347,6 @@ void JkRS485Bms::publish_alarm_state_(binary_sensor::BinarySensor *binary_sensor
   }
   binary_sensor->publish_state(state);
 }
-std::string JkRS485Bms::error_bits_to_string_(const uint32_t mask) {
-  bool first = true;
-  std::string errors_list = "";
-
-  if (mask) {
-    for (int i = 0; i < ERRORS_SIZE; i++) {
-      if (mask & (1 << i)) {
-        if (first) {
-          first = false;
-        } else {
-          errors_list.append(";");
-        }
-        errors_list.append(ERRORS[i]);
-      }
-    }
-  }
-
-  return errors_list;
-}
-
 std::string JkRS485Bms::mode_bits_to_string_(const uint16_t mask) {
   bool first = true;
   std::string modes_list = "";

@@ -1,5 +1,7 @@
-#include "jk_number.h"
+#include "../jk_rs485_bms.h"
+#include "../jk_number.h"
 #include "esphome/core/log.h"
+#include <cmath>
 
 namespace esphome {
 namespace jk_rs485_bms {
@@ -13,6 +15,19 @@ void JkRS485BmsNumber::control(float value) {
       return;
   }
 
+  // The entity keeps its value when the BMS cannot receive the change
+  if (!this->parent_->accepts_write(this->register_address_, this->third_element_of_frame_))
+    return;
+
+  if (!this->allow_write_) {
+    this->parent_->write_rejected(this->register_address_, this->third_element_of_frame_, "read only, see allow_write");
+    return;
+  }
+  if (this->data_length_ == 4 &&
+      !this->parent_->accepts_setting(this->third_element_of_frame_, this->register_address_,
+                                      (int32_t) std::lround(value * std::pow(10, this->factor_))))
+    return;
+
   this->publish_state(value);
   //this->parent_->write_register(this->register_address_, payload, sizeof(payload))
   if (this->type_==0){
@@ -23,12 +38,12 @@ void JkRS485BmsNumber::control(float value) {
       if (this->data_length_==2){
         //uint16_t
         if (this->register_address_==0x0104){
-          this->parent_->trigger_bms2sniffer_number16_event(this->register_address_,this->third_element_of_frame_); 
+          this->parent_->trigger_bms2sniffer_number16_event(this->register_address_, this->third_element_of_frame_, this, value); 
         }         
       } else {
         if (this->data_length_==4){
           //uint32_t
-          uint32_t value_to_send= (uint32_t) (value * std::pow(10, this->factor_));
+          uint32_t value_to_send= (uint32_t) std::lround(value * std::pow(10, this->factor_));
           this->parent_->trigger_bms2sniffer_switch_or_number_uint32_event(this->register_address_,this->third_element_of_frame_, value_to_send);
         }
       }
@@ -38,7 +53,7 @@ void JkRS485BmsNumber::control(float value) {
       //INT
       if (this->type_==1){
         //int32_t
-        int32_t value_to_send= (int32_t) (value * std::pow(10, this->factor_));
+        int32_t value_to_send= (int32_t) std::lround(value * std::pow(10, this->factor_));
         this->parent_->trigger_bms2sniffer_switch_or_number_int32_event(this->register_address_,this->third_element_of_frame_, value_to_send);
       }    
   }
@@ -48,5 +63,5 @@ void JkRS485BmsNumber::control(float value) {
 
 }
 
-}  // namespace jk_bms_ble
+}  // namespace jk_rs485_bms
 }  // namespace esphome

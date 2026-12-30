@@ -83,6 +83,7 @@ CONF_MOS_OVERTEMPERATURE_PROTECTION_RECOVERY = "mos_overtemperature_protection_r
 
 CONF_CELL_COUNT_SETTINGS = "cell_count_settings"
 CONF_BATTERY_CAPACITY_TOTAL_SETTINGS = "battery_capacity_total_settings"
+CONF_ALLOW_WRITE = "allow_write"
 CONF_PRECHARGING_TIME_FROM_DISCHARGE = "precharging_time_from_discharge";
 
 CONF_CELL_REQUEST_CHARGE_VOLTAGE_TIME = "cell_request_charge_voltage_time"
@@ -177,7 +178,7 @@ NUMBERS = {
     CONF_MAX_DISCHARGING_CURRENT:                           [0x0038, 0x10,   0x04,  3,  0],
     CONF_DISCHARGING_OVERCURRENT_PROTECTION_DELAY:          [0x003C, 0x10,   0x04,  0,  0],
     CONF_DISCHARGING_OVERCURRENT_PROTECTION_RECOVERY_DELAY: [0x0040, 0x10,   0x04,  0,  0],
-    CONF_SHORT_CIRCUIT_PROTECTION_DELAY:                    [0x0080, 0x10,   0x04,  6,  0],
+    CONF_SHORT_CIRCUIT_PROTECTION_DELAY:                    [0x0080, 0x10,   0x04,  0,  0],      # us in the register map, not scaled
     CONF_SHORT_CIRCUIT_PROTECTION_RECOVERY_DELAY:           [0x0044, 0x10,   0x04,  0,  0],
     CONF_MAX_BALANCING_CURRENT:                             [0x0048, 0x10,   0x04,  3,  0],
     #
@@ -192,7 +193,11 @@ NUMBERS = {
     #
     CONF_CELL_COUNT_SETTINGS:                               [0x006C, 0x10,   0x04,  0,  0],
     CONF_BATTERY_CAPACITY_TOTAL_SETTINGS:                   [0x007C, 0x10,   0x04,  3,  0],
-    CONF_PRECHARGING_TIME_FROM_DISCHARGE:                   [0x010C, 0x10,   0x04,  3,  0],   ############### TO VERIFY !!!
+    # Absolute Modbus address = 0x1000 (block base) + 0x010C = 0x110C, so the high
+    # byte (third_element_of_frame) must be 0x11, not 0x10 - confirmed against the
+    # manufacturer's register map (docs/register_map_1029228503.pdf), block 0x1000,
+    # offset 0x010C "TIMProdischarge".
+    CONF_PRECHARGING_TIME_FROM_DISCHARGE:                   [0x010C, 0x11,   0x04,  0,  0],      # s in the register map, not scaled
 
     CONF_CELL_REQUEST_CHARGE_VOLTAGE_TIME:                  [0x0104, 0x15,   0x02,  1,  0],
     CONF_CELL_REQUEST_FLOAT_VOLTAGE_TIME:                   [0x0104, 0x15,   0x02,  1,  0],
@@ -211,17 +216,16 @@ NUMBERS = {
 
 JkRS485BmsNumber = jk_rs485_bms_ns.class_("JkRS485BmsNumber", number.Number, cg.Component)
 
-JK_RS485_NUMBER_SCHEMA = number.number_schema(JkRS485BmsNumber).extend(
+JK_RS485_NUMBER_SCHEMA = number.number_schema(
+    JkRS485BmsNumber,
+    icon=ICON_EMPTY,
+    unit_of_measurement=UNIT_VOLT,
+    entity_category=ENTITY_CATEGORY_CONFIG,
+    device_class=DEVICE_CLASS_EMPTY,
+).extend(
     {
-        cv.GenerateID(): cv.declare_id(JkRS485BmsNumber),
-        cv.Optional(CONF_ICON, default=ICON_EMPTY): cv.icon,
         cv.Optional(CONF_STEP, default=0.01): cv.float_,
-        cv.Optional(CONF_UNIT_OF_MEASUREMENT, default=UNIT_VOLT): cv.string_strict,
         cv.Optional(CONF_MODE, default="BOX"): cv.enum(number.NUMBER_MODES, upper=True),
-        cv.Optional(
-            CONF_ENTITY_CATEGORY, default=ENTITY_CATEGORY_CONFIG
-        ): cv.entity_category,
-        cv.Optional(CONF_DEVICE_CLASS, default=DEVICE_CLASS_EMPTY): cv.string_strict,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -527,9 +531,11 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
         cv.Optional(CONF_BATTERY_CAPACITY_TOTAL_SETTINGS): JK_RS485_NUMBER_SCHEMA.extend(
             {
                 cv.Optional(CONF_UNIT_OF_MEASUREMENT, default=UNIT_AMPERE_HOURS): cv.string_strict,
-                cv.Optional(CONF_ICON, default=ICON_BATTERY_CAPACITY_TOTAL_SETTING): cv.icon,             
+                cv.Optional(CONF_ICON, default=ICON_BATTERY_CAPACITY_TOTAL_SETTING): cv.icon,
+                # A change sets the cycle counters of the BMS to zero, and its SoC is wrong until a full charge
+                cv.Optional(CONF_ALLOW_WRITE, default=False): cv.boolean,
                 cv.Optional(CONF_MIN_VALUE, default=0): cv.float_,
-                cv.Optional(CONF_MAX_VALUE, default=500): cv.float_,
+                cv.Optional(CONF_MAX_VALUE, default=3000): cv.float_,
                 cv.Optional(CONF_STEP, default=0.001): cv.float_,
             }
         ),       
@@ -547,7 +553,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_UNIT_OF_MEASUREMENT, default=UNIT_HOURS): cv.string_strict,
                 cv.Optional(CONF_ICON, default=ICON_EMPTY): cv.icon,             
                 cv.Optional(CONF_MIN_VALUE, default=0): cv.float_,
-                cv.Optional(CONF_MAX_VALUE, default=255): cv.float_,
+                cv.Optional(CONF_MAX_VALUE, default=25.5): cv.float_,  # one byte, 0.1 h
                 cv.Optional(CONF_STEP, default=0.1): cv.float_,
             }
         ), 
@@ -556,7 +562,7 @@ CONFIG_SCHEMA = JK_RS485_BMS_COMPONENT_SCHEMA.extend(
                 cv.Optional(CONF_UNIT_OF_MEASUREMENT, default=UNIT_HOURS): cv.string_strict,
                 cv.Optional(CONF_ICON, default=ICON_EMPTY): cv.icon,             
                 cv.Optional(CONF_MIN_VALUE, default=0): cv.float_,
-                cv.Optional(CONF_MAX_VALUE, default=255): cv.float_,
+                cv.Optional(CONF_MAX_VALUE, default=25.5): cv.float_,  # one byte, 0.1 h
                 cv.Optional(CONF_STEP, default=0.1): cv.float_,
             }
         ),         
@@ -612,7 +618,10 @@ async def to_code(config):
             cg.add(var.set_data_length(param_config[2]))
             cg.add(var.set_factor(param_config[3]))
             cg.add(var.set_type(param_config[4]))
+            if CONF_ALLOW_WRITE in conf:
+                cg.add(var.set_allow_write(conf[CONF_ALLOW_WRITE]))
 
             #[0x0000, 0x10,   0x04,  3,  0],
 
         
+
